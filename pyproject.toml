@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0", "setuptools-scm"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-transcript-dl"
+version = "0.1.0"
+description = "Download YouTube video transcripts as Markdown files"
+requires-python = ">=3.10"
+dependencies = [
+    "scrapetube>=2.5",
+    "youtube-transcript-api>=1.0.0",
+    "yt-dlp>=2024.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.scripts]
+yt-transcript-dl = "yt_transcript_dl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
