@@ -14,6 +14,7 @@ from .file_writer import transcript_exists, write_transcript
 from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
+from .sound import play_notification
 from .url_parser import parse_input
 from .video_lister import iter_video_ids
 
@@ -166,6 +167,7 @@ class App(tk.Tk):
                     self._append_log(msg[1])
                     self._status_var.set(msg[1])
                     self._set_running(False)
+                    play_notification()
                 elif kind == "error":
                     self._append_log(f"ERROR: {msg[1]}")
                     self._status_var.set(f"Error: {msg[1]}")

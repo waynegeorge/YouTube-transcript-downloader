@@ -23,3 +23,6 @@ yt-transcript-dl = "yt_transcript_dl.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+yt_transcript_dl = ["assets/*.mp3"]

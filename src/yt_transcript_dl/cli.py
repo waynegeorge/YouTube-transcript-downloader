@@ -12,6 +12,7 @@ from .file_writer import transcript_exists, write_transcript
 from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
+from .sound import play_notification
 from .url_parser import parse_input
 from .video_lister import iter_video_ids
 
@@ -128,3 +129,4 @@ def main(argv: list[str] | None = None) -> None:
     logger.info(
         "Done — %d saved, %d skipped, %d failed", processed, skipped, failed
     )
+    play_notification()
