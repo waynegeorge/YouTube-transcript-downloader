@@ -13,7 +13,7 @@ from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
 from .sound import play_notification
-from .url_parser import parse_input
+from .url_parser import InputType, parse_input
 from .video_lister import iter_video_ids
 
 logger = logging.getLogger("yt_transcript_dl")
@@ -48,8 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sleep",
         type=float,
-        default=20,
-        help="Delay in seconds between requests (default: 20)",
+        default=61,
+        help="Delay in seconds between requests (default: 61)",
     )
     parser.add_argument(
         "--skip-existing",
@@ -80,11 +80,40 @@ def main(argv: list[str] | None = None) -> None:
 
     logger.info("Input type: %s", parsed.input_type.name)
 
+    if parsed.input_type == InputType.VIDEO:
+        video_ids = [parsed.value]
+    else:
+        logger.info("Listing videos\u2026")
+        video_ids = list(iter_video_ids(parsed, limit=args.limit))
+        total = len(video_ids)
+
+        if total == 0:
+            logger.info("No videos found.")
+            return
+
+        if args.limit is None and total > 1:
+            response = input(
+                f"Found {total} video(s). How many would you like to download? "
+                "(press Enter for all): "
+            ).strip()
+            if response:
+                try:
+                    count = int(response)
+                    if count < 1:
+                        logger.error("Please enter a positive number.")
+                        sys.exit(1)
+                except ValueError:
+                    logger.error("Please enter a valid number.")
+                    sys.exit(1)
+                video_ids = video_ids[:count]
+        else:
+            logger.info("Found %d video(s).", total)
+
     processed = 0
     skipped = 0
     failed = 0
 
-    for video_id in iter_video_ids(parsed, limit=args.limit):
+    for video_id in video_ids:
         # Fetch metadata first — needed for skip-existing check and formatting
         try:
             meta = fetch_metadata(video_id)

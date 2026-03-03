@@ -7,7 +7,7 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, simpledialog, ttk
 from pathlib import Path
 
 from .file_writer import transcript_exists, write_transcript
@@ -33,6 +33,7 @@ class App(tk.Tk):
 
         self._msg_queue: queue.Queue[tuple] = queue.Queue()
         self._stop_event = threading.Event()
+        self._response_queue: queue.Queue[int | None] = queue.Queue()
         self._worker: threading.Thread | None = None
 
         self._build_ui()
@@ -81,7 +82,7 @@ class App(tk.Tk):
         )
 
         ttk.Label(row_opts, text="Sleep").pack(side="left")
-        self._sleep_var = tk.StringVar(value="20")
+        self._sleep_var = tk.StringVar(value="61")
         ttk.Entry(row_opts, textvariable=self._sleep_var, width=6).pack(
             side="left", padx=(4, 0),
         )
@@ -168,6 +169,24 @@ class App(tk.Tk):
                     self._status_var.set(msg[1])
                     self._set_running(False)
                     play_notification()
+                elif kind == "confirm_limit":
+                    total = msg[1]
+                    result = simpledialog.askstring(
+                        "Video Limit",
+                        f"Found {total} video(s) in this channel/playlist.\n"
+                        "How many would you like to download?\n"
+                        "(Leave blank for all):",
+                        parent=self,
+                    )
+                    if result is None:
+                        self._response_queue.put(None)
+                    elif result.strip() == "":
+                        self._response_queue.put(0)
+                    else:
+                        try:
+                            self._response_queue.put(int(result.strip()))
+                        except ValueError:
+                            self._response_queue.put(None)
                 elif kind == "error":
                     self._append_log(f"ERROR: {msg[1]}")
                     self._status_var.set(f"Error: {msg[1]}")
@@ -277,7 +296,21 @@ class App(tk.Tk):
             q.put(("done", "No videos found."))
             return
 
-        q.put(("log", f"Found {total} video(s)."))
+        if limit is None and total > 1:
+            q.put(("confirm_limit", total))
+            response = self._response_queue.get()
+            if response is None:
+                q.put(("done", "Cancelled."))
+                return
+            if response > 0:
+                video_ids = video_ids[:response]
+                q.put(("log", f"Downloading {len(video_ids)} of {total} video(s)."))
+            else:
+                q.put(("log", f"Downloading all {total} video(s)."))
+        else:
+            q.put(("log", f"Found {total} video(s)."))
+
+        total = len(video_ids)
         q.put(("progress", 0, total))
 
         processed = 0
