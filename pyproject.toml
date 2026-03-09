@@ -11,6 +11,7 @@ dependencies = [
     "scrapetube>=2.5",
     "youtube-transcript-api>=1.0.0",
     "yt-dlp>=2024.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,7 @@ dev = [
 
 [project.scripts]
 yt-transcript-dl = "yt_transcript_dl.cli:main"
+yt-transcript-watch = "yt_transcript_dl.watch_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
