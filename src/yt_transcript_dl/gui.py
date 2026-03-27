@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -30,6 +31,10 @@ class App(tk.Tk):
         self.title("YouTube Transcript Downloader")
         self.minsize(580, 520)
         self.resizable(True, True)
+
+        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent)) / "icon.ico"
+        if icon_path.exists():
+            self.iconbitmap(icon_path)
 
         self._msg_queue: queue.Queue[tuple] = queue.Queue()
         self._stop_event = threading.Event()
