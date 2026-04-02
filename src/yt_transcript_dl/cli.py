@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from .file_writer import transcript_exists, write_transcript
+from .file_writer import transcript_exists, video_id_exists, write_transcript
 from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
@@ -44,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Maximum number of videos to process",
+    )
+    parser.add_argument(
+        "--start",
+        type=int,
+        default=1,
+        help="Start from the Nth video in the list (1-indexed, default: 1)",
     )
     parser.add_argument(
         "--sleep",
@@ -91,9 +97,17 @@ def main(argv: list[str] | None = None) -> None:
             logger.info("No videos found.")
             return
 
-        if args.limit is None and total > 1:
+        # Apply --start to skip earlier videos in the list
+        if args.start > 1:
+            video_ids = video_ids[args.start - 1:]
+            logger.info(
+                "Starting from video %d of %d (%d remaining).",
+                args.start, total, len(video_ids),
+            )
+
+        if args.limit is None and len(video_ids) > 1:
             response = input(
-                f"Found {total} video(s). How many would you like to download? "
+                f"Found {len(video_ids)} video(s). How many would you like to download? "
                 "(press Enter for all): "
             ).strip()
             if response:
@@ -107,26 +121,28 @@ def main(argv: list[str] | None = None) -> None:
                     sys.exit(1)
                 video_ids = video_ids[:count]
         else:
-            logger.info("Found %d video(s).", total)
+            logger.info("Found %d video(s).", len(video_ids))
 
     processed = 0
     skipped = 0
     failed = 0
 
-    for video_id in video_ids:
-        # Fetch metadata first — needed for skip-existing check and formatting
+    total = len(video_ids)
+
+    for idx, video_id in enumerate(video_ids, start=1):
+        if args.skip_existing and video_id_exists(args.output, video_id):
+            logger.info("Skipping existing: %s", video_id)
+            skipped += 1
+            continue
+
+        # Fetch metadata — only for videos we actually need to download
         try:
             meta = fetch_metadata(video_id)
         except Exception:
             logger.error("Failed to fetch metadata for %s — skipping", video_id)
             failed += 1
-            continue
-
-        if args.skip_existing and transcript_exists(
-            args.output, meta.channel, meta.title, meta.video_id
-        ):
-            logger.info("Skipping existing: %s", meta.title)
-            skipped += 1
+            if args.sleep > 0 and idx < total:
+                time.sleep(args.sleep)
             continue
 
         # Fetch transcript
@@ -138,6 +154,8 @@ def main(argv: list[str] | None = None) -> None:
         except VideoSkipped:
             logger.warning("Skipping video: %s", meta.title)
             skipped += 1
+            if args.sleep > 0 and idx < total:
+                time.sleep(args.sleep)
             continue
         except RateLimited:
             logger.error(
@@ -152,7 +170,7 @@ def main(argv: list[str] | None = None) -> None:
         processed += 1
         logger.info("[%d] %s", processed, meta.title)
 
-        if args.sleep > 0:
+        if args.sleep > 0 and idx < total:
             time.sleep(args.sleep)
 
     logger.info(

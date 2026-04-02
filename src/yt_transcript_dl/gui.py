@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, simpledialog, ttk
 from pathlib import Path
 
-from .file_writer import transcript_exists, write_transcript
+from .file_writer import transcript_exists, video_id_exists, write_transcript
 from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
@@ -22,6 +22,18 @@ from .video_lister import iter_video_ids
 logger = logging.getLogger("yt_transcript_dl")
 
 _POLL_MS = 100  # how often the GUI checks the message queue
+
+
+def _interruptible_sleep(
+    sleep: float, idx: int, total: int, stopped: callable,
+) -> None:
+    """Sleep between video iterations, interruptible by the stop event."""
+    if sleep > 0 and idx < total:
+        end_time = time.monotonic() + sleep
+        while time.monotonic() < end_time:
+            if stopped():
+                break
+            time.sleep(min(0.25, end_time - time.monotonic()))
 
 
 class App(tk.Tk):
@@ -78,6 +90,12 @@ class App(tk.Tk):
         ttk.Label(row_opts, text="Language").pack(side="left")
         self._lang_var = tk.StringVar(value="en")
         ttk.Entry(row_opts, textvariable=self._lang_var, width=6).pack(
+            side="left", padx=(4, 12),
+        )
+
+        ttk.Label(row_opts, text="Start").pack(side="left")
+        self._start_var = tk.StringVar()
+        ttk.Entry(row_opts, textvariable=self._start_var, width=6).pack(
             side="left", padx=(4, 12),
         )
 
@@ -212,6 +230,18 @@ class App(tk.Tk):
         output_dir = Path(self._dir_var.get().strip() or "output")
         language = self._lang_var.get().strip() or "en"
 
+        start_raw = self._start_var.get().strip()
+        start: int = 1
+        if start_raw:
+            try:
+                start = int(start_raw)
+                if start < 1:
+                    self._append_log("ERROR: Start must be 1 or greater.")
+                    return
+            except ValueError:
+                self._append_log("ERROR: Start must be a whole number.")
+                return
+
         limit_raw = self._limit_var.get().strip()
         limit: int | None = None
         if limit_raw:
@@ -241,7 +271,7 @@ class App(tk.Tk):
 
         self._worker = threading.Thread(
             target=self._download_loop,
-            args=(url, output_dir, language, limit, sleep, skip_existing),
+            args=(url, output_dir, language, limit, sleep, skip_existing, start),
             daemon=True,
         )
         self._worker.start()
@@ -260,13 +290,14 @@ class App(tk.Tk):
         limit: int | None,
         sleep: float,
         skip_existing: bool,
+        start: int = 1,
     ) -> None:
         q = self._msg_queue
         stop = self._stop_event
 
         try:
             self._download_loop_inner(
-                url, output_dir, language, limit, sleep, skip_existing,
+                url, output_dir, language, limit, sleep, skip_existing, start,
             )
         except Exception as exc:
             q.put(("error", f"Unexpected error: {exc}"))
@@ -279,6 +310,7 @@ class App(tk.Tk):
         limit: int | None,
         sleep: float,
         skip_existing: bool,
+        start: int = 1,
     ) -> None:
         q = self._msg_queue
         stop = self._stop_event
@@ -302,8 +334,12 @@ class App(tk.Tk):
             q.put(("done", "No videos found."))
             return
 
-        if limit is None and total > 1:
-            q.put(("confirm_limit", total))
+        if start > 1:
+            video_ids = video_ids[start - 1:]
+            q.put(("log", f"Starting from video {start} of {total} ({len(video_ids)} remaining)."))
+
+        if limit is None and len(video_ids) > 1:
+            q.put(("confirm_limit", len(video_ids)))
             response = self._response_queue.get()
             if response is None:
                 q.put(("done", "Cancelled."))
@@ -330,25 +366,24 @@ class App(tk.Tk):
 
             q.put(("status", f"Processing video {idx} of {total}\u2026"))
 
+            if skip_existing and video_id_exists(output_dir, video_id):
+                q.put(("log", f"SKIPPED: {video_id}"))
+                skipped += 1
+                q.put(("progress", idx, total))
+                continue
+
             try:
                 meta = fetch_metadata(video_id)
             except Exception:
                 q.put(("log", f"WARNING: Failed to fetch metadata for {video_id} \u2014 skipping"))
                 failed += 1
                 q.put(("progress", idx, total))
+                _interruptible_sleep(sleep, idx, total, stopped)
                 continue
 
             if stopped():
                 q.put(("done", f"Stopped \u2014 {processed} saved, {skipped} skipped, {failed} failed"))
                 return
-
-            if skip_existing and transcript_exists(
-                output_dir, meta.channel, meta.title, meta.video_id,
-            ):
-                q.put(("log", f"SKIPPED: {meta.title}"))
-                skipped += 1
-                q.put(("progress", idx, total))
-                continue
 
             transcript_text: str | None = None
             try:
@@ -359,6 +394,7 @@ class App(tk.Tk):
                 q.put(("log", f"WARNING: Skipping video: {meta.title}"))
                 skipped += 1
                 q.put(("progress", idx, total))
+                _interruptible_sleep(sleep, idx, total, stopped)
                 continue
             except RateLimited:
                 q.put(("error", f"Rate-limited by YouTube. Try increasing sleep (current: {sleep:.1f})."))
@@ -374,12 +410,7 @@ class App(tk.Tk):
             q.put(("log", f"[{processed}] {meta.title}"))
             q.put(("progress", idx, total))
 
-            if sleep > 0 and idx < total:
-                end_time = time.monotonic() + sleep
-                while time.monotonic() < end_time:
-                    if stopped():
-                        break
-                    time.sleep(min(0.25, end_time - time.monotonic()))
+            _interruptible_sleep(sleep, idx, total, stopped)
 
         q.put(("done", f"Done \u2014 {processed} saved, {skipped} skipped, {failed} failed"))
 

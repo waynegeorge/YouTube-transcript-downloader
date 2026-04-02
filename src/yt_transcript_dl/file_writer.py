@@ -53,3 +53,12 @@ def transcript_exists(
     safe_title = sanitise_filename(video_title)
     filepath = channel_dir / f"{safe_title} [{video_id}].md"
     return filepath.exists()
+
+
+def video_id_exists(output_dir: Path, video_id: str) -> bool:
+    """Check whether any transcript file exists for *video_id*.
+
+    Scans all subdirectories for ``*[video_id].md`` without needing
+    metadata, so no YouTube request is required.
+    """
+    return any(output_dir.rglob(f"*[{video_id}].md"))
