@@ -1,0 +1,226 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install pyinstaller
+          pip install -e .
+
+      - name: Build executable
+        run: pyinstaller "YouTube Transcript Downloader.spec"
+
+      - name: Sign executable
+        if: env.WINDOWS_CERT_BASE64 != ''
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          echo $env:WINDOWS_CERT_BASE64 | Out-File -FilePath cert.b64
+          certutil -decode cert.b64 cert.pfx
+          & "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe" sign `
+            /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.sectigo.com `
+            /td sha256 /fd sha256 "dist\YouTube Transcript Downloader.exe"
+          Remove-Item cert.pfx, cert.b64
+
+      - name: Build installer
+        run: iscc installer.iss
+
+      - name: Sign installer
+        if: env.WINDOWS_CERT_BASE64 != ''
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          echo $env:WINDOWS_CERT_BASE64 | Out-File -FilePath cert.b64
+          certutil -decode cert.b64 cert.pfx
+          & "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe" sign `
+            /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.sectigo.com `
+            /td sha256 /fd sha256 "Output\YouTubeTranscriptDownloader-Setup.exe"
+          Remove-Item cert.pfx, cert.b64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: Output/YouTubeTranscriptDownloader-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/YouTube Transcript Downloader.exe
+
+  build-macos-arm:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install pyinstaller
+          pip install -e .
+
+      - name: Build app bundle
+        run: pyinstaller "YouTube Transcript Downloader.macos.spec"
+
+      - name: Sign app bundle
+        if: env.MACOS_CERT_BASE64 != ''
+        env:
+          MACOS_CERT_BASE64: ${{ secrets.MACOS_CERT_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          echo "$MACOS_CERT_BASE64" | base64 --decode > cert.p12
+          security create-keychain -p "" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "" build.keychain
+          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
+          codesign --deep --force --options runtime \
+            --entitlements entitlements.plist \
+            --sign "$MACOS_SIGNING_IDENTITY" \
+            "dist/YouTube Transcript Downloader.app"
+          rm cert.p12
+
+      - name: Notarise app
+        if: env.APPLE_ID != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ditto -c -k --keepParent \
+            "dist/YouTube Transcript Downloader.app" \
+            "dist/YouTubeTranscriptDownloader.zip"
+          xcrun notarytool submit "dist/YouTubeTranscriptDownloader.zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple "dist/YouTube Transcript Downloader.app"
+
+      - name: Create DMG
+        run: |
+          brew install create-dmg
+          create-dmg \
+            --volname "YouTube Transcript Downloader" \
+            --window-pos 200 120 \
+            --window-size 600 400 \
+            --icon-size 100 \
+            --icon "YouTube Transcript Downloader.app" 150 190 \
+            --app-drop-link 450 190 \
+            "dist/YouTubeTranscriptDownloader-arm64.dmg" \
+            "dist/YouTube Transcript Downloader.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-dmg
+          path: dist/YouTubeTranscriptDownloader-arm64.dmg
+
+  build-macos-intel:
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install pyinstaller
+          pip install -e .
+
+      - name: Build app bundle
+        run: pyinstaller "YouTube Transcript Downloader.macos.spec"
+
+      - name: Sign app bundle
+        if: env.MACOS_CERT_BASE64 != ''
+        env:
+          MACOS_CERT_BASE64: ${{ secrets.MACOS_CERT_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          echo "$MACOS_CERT_BASE64" | base64 --decode > cert.p12
+          security create-keychain -p "" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "" build.keychain
+          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
+          codesign --deep --force --options runtime \
+            --entitlements entitlements.plist \
+            --sign "$MACOS_SIGNING_IDENTITY" \
+            "dist/YouTube Transcript Downloader.app"
+          rm cert.p12
+
+      - name: Notarise app
+        if: env.APPLE_ID != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ditto -c -k --keepParent \
+            "dist/YouTube Transcript Downloader.app" \
+            "dist/YouTubeTranscriptDownloader.zip"
+          xcrun notarytool submit "dist/YouTubeTranscriptDownloader.zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple "dist/YouTube Transcript Downloader.app"
+
+      - name: Create DMG
+        run: |
+          brew install create-dmg
+          create-dmg \
+            --volname "YouTube Transcript Downloader" \
+            --window-pos 200 120 \
+            --window-size 600 400 \
+            --icon-size 100 \
+            --icon "YouTube Transcript Downloader.app" 150 190 \
+            --app-drop-link 450 190 \
+            "dist/YouTubeTranscriptDownloader-x86_64.dmg" \
+            "dist/YouTube Transcript Downloader.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64-dmg
+          path: dist/YouTubeTranscriptDownloader-x86_64.dmg
+
+  create-release:
+    needs: [build-windows, build-macos-arm, build-macos-intel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/windows-installer/YouTubeTranscriptDownloader-Setup.exe
+            artifacts/windows-exe/YouTube Transcript Downloader.exe
+            artifacts/macos-arm64-dmg/YouTubeTranscriptDownloader-arm64.dmg
+            artifacts/macos-x86_64-dmg/YouTubeTranscriptDownloader-x86_64.dmg

@@ -10,3 +10,7 @@ venv/
 .env
 output/
 test-output/
+Output/
+logs/
+*.pfx
+*.p12

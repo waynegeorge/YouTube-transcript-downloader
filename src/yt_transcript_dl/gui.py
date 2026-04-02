@@ -32,9 +32,10 @@ class App(tk.Tk):
         self.minsize(580, 520)
         self.resizable(True, True)
 
-        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent)) / "icon.ico"
-        if icon_path.exists():
-            self.iconbitmap(icon_path)
+        if sys.platform == "win32":
+            icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent)) / "icon.ico"
+            if icon_path.exists():
+                self.iconbitmap(icon_path)
 
         self._msg_queue: queue.Queue[tuple] = queue.Queue()
         self._stop_event = threading.Event()

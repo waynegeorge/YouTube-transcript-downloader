@@ -41,6 +41,15 @@ watch.bat --once
 watch.bat --interval 60 --log-file logs\watcher.log
 ```
 
+### macOS / Linux Shell Launcher
+
+`watch.sh` is the equivalent for macOS and Linux:
+
+```bash
+./watch.sh --once
+./watch.sh --interval 60
+```
+
 ---
 
 ## Configuration
@@ -111,6 +120,56 @@ For always-on operation without keeping a terminal open:
 3. Under **Settings**, enable "Run task as soon as possible after a scheduled start is missed"
 
 Using `--once` with Task Scheduler is more resilient than continuous mode — each run is independent, so crashes don't stop future polls.
+
+---
+
+## Running as a launchd Agent (macOS)
+
+For always-on operation on macOS:
+
+1. Create `~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.yt-transcript-dl.watcher</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-m</string>
+        <string>yt_transcript_dl.watch_cli</string>
+        <string>--config</string>
+        <string>channels.yaml</string>
+        <string>--output</string>
+        <string>output</string>
+        <string>--log-file</string>
+        <string>logs/watcher.log</string>
+        <string>--once</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/path/to/YouTube-transcript-downloader</string>
+    <key>StartInterval</key>
+    <integer>7200</integer>
+    <key>StandardOutPath</key>
+    <string>/tmp/yt-transcript-watcher.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/yt-transcript-watcher.stderr.log</string>
+</dict>
+</plist>
+```
+
+2. Update `WorkingDirectory` and the Python path to match your setup
+3. Load the agent:
+
+```bash
+launchctl load ~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist
+```
+
+4. To stop: `launchctl unload ~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist`
 
 ---
 
