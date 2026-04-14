@@ -61,4 +61,5 @@ def video_id_exists(output_dir: Path, video_id: str) -> bool:
     Scans all subdirectories for ``*[video_id].md`` without needing
     metadata, so no YouTube request is required.
     """
-    return any(output_dir.rglob(f"*[{video_id}].md"))
+    pattern = f"*[[]{video_id}].md"
+    return any(output_dir.rglob(pattern))

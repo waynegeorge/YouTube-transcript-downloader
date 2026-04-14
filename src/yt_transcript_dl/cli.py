@@ -67,16 +67,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable debug logging",
     )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        help="Write log output to a file as well as the console",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(levelname)s: %(message)s",
-    )
+    log_level = logging.DEBUG if args.verbose else logging.INFO
+    log_format = "%(asctime)s %(levelname)s: %(message)s"
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if args.log_file:
+        args.log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
+    logging.basicConfig(level=log_level, format=log_format, handlers=handlers)
 
     try:
         parsed = parse_input(args.url)
@@ -131,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:
 
     for idx, video_id in enumerate(video_ids, start=1):
         if args.skip_existing and video_id_exists(args.output, video_id):
-            logger.info("Skipping existing: %s", video_id)
+            logger.info("[%d/%d] Skipping (already downloaded): %s", idx, total, video_id)
             skipped += 1
             continue
 
@@ -139,7 +148,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             meta = fetch_metadata(video_id)
         except Exception:
-            logger.error("Failed to fetch metadata for %s — skipping", video_id)
+            logger.error("[%d/%d] Failed to fetch metadata for %s — skipping", idx, total, video_id)
             failed += 1
             if args.sleep > 0 and idx < total:
                 time.sleep(args.sleep)
@@ -152,7 +161,7 @@ def main(argv: list[str] | None = None) -> None:
         except TranscriptUnavailable:
             pass  # will write placeholder
         except VideoSkipped:
-            logger.warning("Skipping video: %s", meta.title)
+            logger.warning("[%d/%d] Skipping (age-restricted/unavailable): %s", idx, total, meta.title)
             skipped += 1
             if args.sleep > 0 and idx < total:
                 time.sleep(args.sleep)
@@ -168,7 +177,7 @@ def main(argv: list[str] | None = None) -> None:
         markdown = format_markdown(meta, transcript_text)
         write_transcript(args.output, meta.channel, meta.title, meta.video_id, markdown)
         processed += 1
-        logger.info("[%d] %s", processed, meta.title)
+        logger.info("[%d/%d] Saved: %s", idx, total, meta.title)
 
         if args.sleep > 0 and idx < total:
             time.sleep(args.sleep)
