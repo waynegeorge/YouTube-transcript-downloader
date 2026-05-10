@@ -90,7 +90,7 @@ Set `enabled: false` — the channel will be skipped during polling without remo
 
 ## How It Works
 
-1. For each enabled channel, fetches the 15 most recent video IDs via scrapetube
+1. For each enabled channel, fetches the 15 most recent video IDs via yt-dlp
 2. Compares against existing transcript files on disk (matched by video ID in filename)
 3. Downloads transcripts for any new videos using the existing `yt-transcript-dl` pipeline
 4. Waits 61 seconds between each request to avoid YouTube rate limiting

@@ -9,17 +9,18 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-import scrapetube
 import yaml
 
 from .file_writer import sanitise_filename, write_transcript
 from .formatter import format_markdown
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
+from .url_parser import InputType, ParsedInput
+from .video_lister import iter_video_ids
 
 logger = logging.getLogger("yt_transcript_dl.watcher")
 
-SCRAPETUBE_TIMEOUT = 30
+LIST_TIMEOUT = 30
 
 
 @dataclass
@@ -79,19 +80,18 @@ def _get_existing_video_ids(channel_dir: Path) -> set[str]:
 
 
 def _get_recent_video_ids(handle: str, limit: int = 15) -> list[str]:
-    """Fetch the most recent video IDs from a channel using scrapetube.
+    """Fetch the most recent video IDs from a channel.
 
     Uses a thread-based timeout to avoid hanging indefinitely.
     """
-    channel_url = f"https://www.youtube.com/{handle}"
+    parsed = ParsedInput(InputType.CHANNEL, handle)
 
     def _fetch():
-        videos = scrapetube.get_channel(channel_url=channel_url, limit=limit)
-        return [v["videoId"] for v in videos]
+        return list(iter_video_ids(parsed, limit=limit))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(_fetch)
-        return future.result(timeout=SCRAPETUBE_TIMEOUT)
+        return future.result(timeout=LIST_TIMEOUT)
 
 
 def check_channel(
