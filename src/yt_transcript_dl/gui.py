@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .file_writer import transcript_exists, video_id_exists, write_transcript
 from .formatter import format_markdown
+from .history import add_url, load_history
 from .metadata import fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
 from .sound import play_notification
@@ -26,14 +27,29 @@ _POLL_MS = 100  # how often the GUI checks the message queue
 
 def _interruptible_sleep(
     sleep: float, idx: int, total: int, stopped: callable,
+    q: "queue.Queue[tuple] | None" = None,
 ) -> None:
-    """Sleep between video iterations, interruptible by the stop event."""
+    """Sleep between video iterations, interruptible by the stop event.
+
+    When a message queue is supplied, posts ``("countdown", remaining)``
+    updates so the UI can show a live count of the seconds left, and a final
+    ``("countdown", 0)`` to clear it.
+    """
     if sleep > 0 and idx < total:
         end_time = time.monotonic() + sleep
-        while time.monotonic() < end_time:
-            if stopped():
+        last_shown = -1
+        while True:
+            remaining = end_time - time.monotonic()
+            if remaining <= 0 or stopped():
                 break
-            time.sleep(min(0.25, end_time - time.monotonic()))
+            if q is not None:
+                whole = int(remaining) + 1  # ceil, so it starts at full seconds
+                if whole != last_shown:
+                    q.put(("countdown", whole))
+                    last_shown = whole
+            time.sleep(min(0.25, remaining))
+        if q is not None:
+            q.put(("countdown", 0))
 
 
 class App(tk.Tk):
@@ -67,9 +83,10 @@ class App(tk.Tk):
         row_url.pack(fill="x", **pad)
         ttk.Label(row_url, text="YouTube URL").pack(side="left")
         self._url_var = tk.StringVar()
-        ttk.Entry(row_url, textvariable=self._url_var).pack(
-            side="left", fill="x", expand=True, padx=(8, 0),
+        self._url_combo = ttk.Combobox(
+            row_url, textvariable=self._url_var, values=load_history(),
         )
+        self._url_combo.pack(side="left", fill="x", expand=True, padx=(8, 0))
 
         # Output dir row
         row_dir = ttk.Frame(self)
@@ -134,8 +151,12 @@ class App(tk.Tk):
         prog_frame.pack(fill="x", **pad)
         self._progress = ttk.Progressbar(prog_frame, mode="determinate")
         self._progress.pack(fill="x", padx=6, pady=(4, 2))
-        self._progress_label = ttk.Label(prog_frame, text="")
-        self._progress_label.pack(anchor="e", padx=6, pady=(0, 4))
+        info_row = ttk.Frame(prog_frame)
+        info_row.pack(fill="x", padx=6, pady=(0, 4))
+        self._countdown_label = ttk.Label(info_row, text="")
+        self._countdown_label.pack(side="left")
+        self._progress_label = ttk.Label(info_row, text="")
+        self._progress_label.pack(side="right")
 
         # Log pane
         log_frame = ttk.LabelFrame(self, text="Log")
@@ -188,6 +209,14 @@ class App(tk.Tk):
                     self._progress_label.configure(text=f"{current} / {total}")
                 elif kind == "status":
                     self._status_var.set(msg[1])
+                elif kind == "countdown":
+                    remaining = msg[1]
+                    if remaining > 0:
+                        self._countdown_label.configure(
+                            text=f"⏳ Next video in {remaining}s…"
+                        )
+                    else:
+                        self._countdown_label.configure(text="")
                 elif kind == "done":
                     self._append_log(msg[1])
                     self._status_var.set(msg[1])
@@ -227,6 +256,9 @@ class App(tk.Tk):
             self._append_log("ERROR: Please enter a YouTube URL.")
             return
 
+        # Remember this URL for next time and refresh the dropdown.
+        self._url_combo.configure(values=add_url(url))
+
         output_dir = Path(self._dir_var.get().strip() or "output")
         language = self._lang_var.get().strip() or "en"
 
@@ -263,6 +295,7 @@ class App(tk.Tk):
         self._progress["value"] = 0
         self._progress["maximum"] = 1
         self._progress_label.configure(text="")
+        self._countdown_label.configure(text="")
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
         self._log.configure(state="disabled")
@@ -378,7 +411,7 @@ class App(tk.Tk):
                 q.put(("log", f"WARNING: Failed to fetch metadata for {video_id} \u2014 skipping"))
                 failed += 1
                 q.put(("progress", idx, total))
-                _interruptible_sleep(sleep, idx, total, stopped)
+                _interruptible_sleep(sleep, idx, total, stopped, q)
                 continue
 
             if stopped():
@@ -394,7 +427,7 @@ class App(tk.Tk):
                 q.put(("log", f"WARNING: Skipping video: {meta.title}"))
                 skipped += 1
                 q.put(("progress", idx, total))
-                _interruptible_sleep(sleep, idx, total, stopped)
+                _interruptible_sleep(sleep, idx, total, stopped, q)
                 continue
             except RateLimited:
                 q.put(("error", f"Rate-limited by YouTube. Try increasing sleep (current: {sleep:.1f})."))
@@ -410,7 +443,7 @@ class App(tk.Tk):
             q.put(("log", f"[{processed}] {meta.title}"))
             q.put(("progress", idx, total))
 
-            _interruptible_sleep(sleep, idx, total, stopped)
+            _interruptible_sleep(sleep, idx, total, stopped, q)
 
         q.put(("done", f"Done \u2014 {processed} saved, {skipped} skipped, {failed} failed"))
 
