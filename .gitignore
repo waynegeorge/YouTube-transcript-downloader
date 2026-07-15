@@ -14,3 +14,5 @@ Output/
 logs/
 *.pfx
 *.p12
+*.lnk
+channels.yaml
