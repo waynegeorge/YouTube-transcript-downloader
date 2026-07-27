@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube Transcript Downloader</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>YouTube Transcript Downloader</h1>
+    <div class="topbar-right">
+      <span id="connection" class="pill pill-muted">Connecting…</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab is-active" role="tab" data-tab="download">Download</button>
+    <button class="tab" role="tab" data-tab="watcher">Watcher</button>
+    <button class="tab" role="tab" data-tab="channels">Channels</button>
+    <button class="tab" role="tab" data-tab="settings">Settings</button>
+  </nav>
+
+  <main>
+    <!-- ── Download ───────────────────────────────────────── -->
+    <section id="panel-download" class="panel is-active" role="tabpanel">
+      <div class="card">
+        <h2>New download</h2>
+        <form id="download-form" autocomplete="off">
+          <div class="field field-wide">
+            <label for="url">YouTube URL</label>
+            <input id="url" name="url" type="text" list="url-history"
+                   placeholder="Channel, playlist or video URL" required>
+            <datalist id="url-history"></datalist>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="language">Language</label>
+              <input id="language" name="language" type="text" value="en" size="4">
+            </div>
+            <div class="field">
+              <label for="start">Start at</label>
+              <input id="start" name="start" type="number" min="1" placeholder="1">
+            </div>
+            <div class="field">
+              <label for="limit">Limit</label>
+              <input id="limit" name="limit" type="number" min="1" placeholder="all">
+            </div>
+            <div class="field">
+              <label for="sleep">Sleep (s)</label>
+              <input id="sleep" name="sleep" type="number" min="0" step="1" value="61">
+            </div>
+            <div class="field field-check">
+              <label><input id="skipExisting" type="checkbox" checked> Skip existing videos</label>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="start-btn" class="btn btn-primary">Start download</button>
+            <button type="button" id="stop-btn" class="btn btn-danger" disabled>Stop</button>
+          </div>
+        </form>
+        <p id="download-error" class="notice notice-error" hidden></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Activity</h2>
+          <span id="job-status" class="pill pill-muted">Idle</span>
+        </div>
+
+        <div id="job-detail" class="job-detail">
+          <div class="job-label" id="job-label"></div>
+          <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
+          <div class="job-meta">
+            <span id="countdown" class="countdown"></span>
+            <span id="job-counts"></span>
+            <span id="progress-text"></span>
+          </div>
+        </div>
+
+        <div id="prompt" class="prompt" hidden>
+          <p id="prompt-message"></p>
+          <div class="prompt-actions">
+            <input id="prompt-count" type="number" min="1" placeholder="all">
+            <button type="button" id="prompt-ok" class="btn btn-primary">Download</button>
+            <button type="button" id="prompt-all" class="btn">Download all</button>
+            <button type="button" id="prompt-cancel" class="btn btn-danger">Cancel</button>
+          </div>
+        </div>
+
+        <div class="log" id="log" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ── Watcher ────────────────────────────────────────── -->
+    <section id="panel-watcher" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Watcher</h2>
+          <span id="watcher-state" class="pill pill-muted">—</span>
+        </div>
+        <p class="hint">
+          Polls every enabled channel for new videos and downloads their transcripts.
+          It runs only inside the window below, so it never competes with your own
+          downloads during the day.
+        </p>
+
+        <dl class="stats">
+          <div><dt>Watching</dt><dd id="w-channels">—</dd></div>
+          <div><dt>Window</dt><dd id="w-window">—</dd></div>
+          <div><dt>Interval</dt><dd id="w-interval">—</dd></div>
+          <div><dt>Last run</dt><dd id="w-last">—</dd></div>
+          <div><dt>Next run</dt><dd id="w-next">—</dd></div>
+          <div><dt>Last result</dt><dd id="w-result">—</dd></div>
+        </dl>
+
+        <div class="actions">
+          <button type="button" id="watch-now" class="btn btn-primary">Run a cycle now</button>
+          <button type="button" id="watch-stop" class="btn btn-danger" disabled>Stop cycle</button>
+        </div>
+        <p id="watcher-error" class="notice notice-error" hidden></p>
+      </div>
+    </section>
+
+    <!-- ── Channels ───────────────────────────────────────── -->
+    <section id="panel-channels" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Watched channels</h2>
+          <span id="channel-count" class="pill pill-muted">—</span>
+        </div>
+        <p class="hint">
+          Channels you download from are added here automatically. Edits are written
+          straight to <code id="config-path">channels.yaml</code>.
+        </p>
+
+        <form id="channel-form" class="channel-form" autocomplete="off">
+          <input type="hidden" id="original-handle">
+          <div class="field">
+            <label for="ch-handle">Handle</label>
+            <input id="ch-handle" type="text" placeholder="@channelname" required>
+          </div>
+          <div class="field">
+            <label for="ch-folder">Folder</label>
+            <input id="ch-folder" type="text" placeholder="Channel Name" required>
+          </div>
+          <div class="field">
+            <label for="ch-summary">Summary file</label>
+            <input id="ch-summary" type="text" placeholder="auto">
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary" id="ch-save">Add channel</button>
+            <button type="button" class="btn" id="ch-reset" hidden>Cancel edit</button>
+          </div>
+        </form>
+        <p id="channel-error" class="notice notice-error" hidden></p>
+
+        <table class="channels">
+          <thead>
+            <tr>
+              <th class="col-on">On</th>
+              <th>Handle</th>
+              <th>Folder</th>
+              <th class="col-num">Transcripts</th>
+              <th class="col-actions"></th>
+            </tr>
+          </thead>
+          <tbody id="channel-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── Settings ───────────────────────────────────────── -->
+    <section id="panel-settings" class="panel" role="tabpanel">
+      <div class="card">
+        <h2>Watcher settings</h2>
+        <form id="settings-form" autocomplete="off">
+          <div class="field field-check">
+            <label><input id="s-watcher" type="checkbox"> Watcher enabled</label>
+          </div>
+          <div class="field field-check">
+            <label><input id="s-window" type="checkbox"> Restrict to out-of-hours window</label>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="s-start">Window start</label>
+              <input id="s-start" type="time" required>
+            </div>
+            <div class="field">
+              <label for="s-end">Window end</label>
+              <input id="s-end" type="time" required>
+            </div>
+            <div class="field">
+              <label for="s-interval">Poll interval (min)</label>
+              <input id="s-interval" type="number" min="5" required>
+            </div>
+            <div class="field">
+              <label for="s-sleep">Sleep between requests (s)</label>
+              <input id="s-sleep" type="number" min="0" required>
+            </div>
+            <div class="field">
+              <label for="s-check">Videos checked per channel</label>
+              <input id="s-check" type="number" min="1" required>
+            </div>
+            <div class="field">
+              <label for="s-language">Language</label>
+              <input id="s-language" type="text" size="4" required>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Save settings</button>
+            <button type="button" id="reload-config" class="btn">Reload from file</button>
+          </div>
+        </form>
+        <p id="settings-notice" class="notice" hidden></p>
+
+        <dl class="stats">
+          <div><dt>Output folder</dt><dd id="s-output">—</dd></div>
+          <div><dt>Config file</dt><dd id="s-config">—</dd></div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <audio id="chime" src="/assets/notify.mp3" preload="auto"></audio>
+  <script src="/static/app.js"></script>
+</body>
+</html>

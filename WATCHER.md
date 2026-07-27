@@ -1,184 +1,134 @@
 # YouTube Transcript Watcher
 
-Automatically polls tracked YouTube channels for new videos and downloads transcripts.
+Polls tracked YouTube channels for new videos and downloads their transcripts. The watcher runs inside the service (`yt-transcript-server`) and is managed from the browser UI.
 
 ---
 
-## Quick Start
+## How it works
 
-```bash
-# Single check — poll all channels once and exit
-yt-transcript-watch --once
+1. For each enabled channel, fetch the most recent video IDs via yt-dlp (15 by default)
+2. Compare them against the transcripts already on disk, matched by the video ID in each filename
+3. Download transcripts for anything new, using the same pipeline as a manual download
+4. Wait 61 seconds between requests so YouTube doesn't rate-limit the IP
+5. Log which summary files need updating
 
-# Continuous mode — poll every 2 hours (default)
-yt-transcript-watch
-```
+### The out-of-hours window
 
----
+Polling is confined to a time window — **01:00 to 06:00** by default — so it never competes with your own downloads during the day. A window whose start is later than its end wraps over midnight (e.g. `22:00`–`04:00`).
 
-## Commands
+Set `watch_window_enabled: false`, or untick the box in **Settings**, to let it poll at any hour.
 
-| Command | Description |
-|---------|-------------|
-| `yt-transcript-watch --once` | Single poll cycle, then exit |
-| `yt-transcript-watch` | Continuous loop (default: every 2 hours) |
-| `yt-transcript-watch --interval 60` | Override poll interval (minutes) |
-| `yt-transcript-watch --log-file logs/watcher.log` | Write logs to file |
-| `yt-transcript-watch -v` | Verbose/debug output |
+### Resuming between nights
 
-Options can be combined:
+A full sweep of every channel takes longer than one night: 61 seconds between requests, times the number of channels, plus a further 61 seconds per video downloaded. With several dozen channels a cycle cannot finish inside a five-hour window.
 
-```bash
-yt-transcript-watch --interval 120 --log-file logs/watcher.log -v
-```
+So each cycle **resumes after the last channel the previous cycle finished**, rather than starting from the top. Over successive nights every channel gets its turn. The position is stored in `state/watcher.json` and survives a restart.
 
-### Windows Batch Launcher
+When the window closes mid-cycle the service stops the cycle cleanly and the next one continues from there.
 
-`watch.bat` runs the watcher from the project root. Any arguments are passed through:
+### One job at a time
 
-```
-watch.bat --once
-watch.bat --interval 60 --log-file logs\watcher.log
-```
+The service runs a single job at a time. While a watcher cycle is in flight, starting a manual download is refused with an explanatory message. Stop the cycle from the **Watcher** tab if you need the slot immediately — it resumes from the same place next time.
 
-### macOS / Linux Shell Launcher
+### Rate limiting
 
-`watch.sh` is the equivalent for macOS and Linux:
+If YouTube blocks the IP mid-cycle, the watcher logs the error and ends the cycle early. The remaining channels are picked up on the next run.
 
-```bash
-./watch.sh --once
-./watch.sh --interval 60
-```
+Channel listings have a 60-second timeout; a channel that fails to list is skipped and retried next cycle.
 
 ---
 
 ## Configuration
 
-All settings live in `channels.yaml` at the project root.
+Everything lives in `channels.yaml` at the project root. The **Settings** and **Channels** tabs write to this file, so hand-edits and UI edits are interchangeable — use **Reload from file** after editing by hand while the service is running.
 
 ### Channel entries
 
 ```yaml
 channels:
-  - handle: "@GregIsenberg"           # YouTube @handle
-    folder: "Greg Isenberg"           # Output subfolder under output/
+  - handle: "@GregIsenberg"              # YouTube @handle, or "channel/UC..."
+    folder: "Greg Isenberg"              # Output subfolder under output/
     summary: "Greg-Isenberg-Summary.md"  # Summary file in output/Summaries/
-    enabled: true                     # Set to false to skip this channel
+    enabled: true                        # Set to false to skip this channel
 ```
 
 ### Global settings
 
 ```yaml
-poll_interval_minutes: 120      # How often to poll (default: 2 hours)
-sleep_between_downloads: 61     # Seconds between YouTube requests (avoid rate limiting)
-language: "en"                  # Preferred transcript language
+poll_interval_minutes: 120     # How often a cycle becomes due
+sleep_between_downloads: 61    # Seconds between YouTube requests
+language: "en"                 # Preferred transcript language
+check_limit: 15                # Recent videos inspected per channel
+watcher_enabled: true          # Master switch
+watch_window_enabled: true     # Confine polling to the window below
+watch_window_start: "01:00"
+watch_window_end: "06:00"
 ```
 
-The 61-second sleep applies both between individual transcript downloads and between channel checks.
+> `channels.yaml` is rewritten whenever the UI saves, so comments beyond the generated header are not preserved.
 
-### Adding a new channel
+### Adding a channel
 
-1. Find the channel's YouTube `@handle` (visible in the channel URL)
-2. Add an entry to `channels.yaml`
-3. The output folder will be created automatically on first download
+Three ways, in order of convenience:
+
+1. **Download it once.** Any channel URL you download through the UI is added to the watch list automatically.
+2. **The Channels tab.** Enter the handle and folder; the summary filename is derived if you leave it blank.
+3. **Hand-edit `channels.yaml`**, then press **Reload from file**.
+
+The folder must match the directory name under `output/` for existing transcripts to be recognised — otherwise everything looks new and gets downloaded again.
 
 ### Disabling a channel
 
-Set `enabled: false` — the channel will be skipped during polling without removing its config.
+Untick it in the **Channels** tab, or set `enabled: false`. Its transcripts are kept; it's simply skipped when polling.
 
 ---
 
-## How It Works
+## Recovering channel handles
 
-1. For each enabled channel, fetches the 15 most recent video IDs via yt-dlp
-2. Compares against existing transcript files on disk (matched by video ID in filename)
-3. Downloads transcripts for any new videos using the existing `yt-transcript-dl` pipeline
-4. Waits 61 seconds between each request to avoid YouTube rate limiting
-5. Logs which summary files need updating when new transcripts are found
-
-### Rate Limiting
-
-YouTube blocks IPs that make too many requests. The 61-second gap between all requests prevents this. If you do get rate-limited, the watcher stops downloads for that channel and moves on — the missed videos will be picked up on the next poll cycle.
-
-### Scrapetube Timeout
-
-Channel listing calls have a 30-second timeout. If a channel's page fails to load (network issues, YouTube throttling), it's skipped and retried on the next cycle.
-
----
-
-## Running as a Scheduled Task (Windows)
-
-For always-on operation without keeping a terminal open:
-
-1. Open **Task Scheduler** (`taskschd.msc`)
-2. Create a new task:
-   - **Trigger**: On a schedule, repeat every 2 hours
-   - **Action**: Start a program
-     - Program: `python`
-     - Arguments: `-m yt_transcript_dl.watch_cli --config channels.yaml --output output --log-file logs/watcher.log --once`
-     - Start in: `B:\repos\YouTube-transcript-downloader`
-3. Under **Settings**, enable "Run task as soon as possible after a scheduled start is missed"
-
-Using `--once` with Task Scheduler is more resilient than continuous mode — each run is independent, so crashes don't stop future polls.
-
----
-
-## Running as a launchd Agent (macOS)
-
-For always-on operation on macOS:
-
-1. Create `~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.yt-transcript-dl.watcher</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/bin/python3</string>
-        <string>-m</string>
-        <string>yt_transcript_dl.watch_cli</string>
-        <string>--config</string>
-        <string>channels.yaml</string>
-        <string>--output</string>
-        <string>output</string>
-        <string>--log-file</string>
-        <string>logs/watcher.log</string>
-        <string>--once</string>
-    </array>
-    <key>WorkingDirectory</key>
-    <string>/path/to/YouTube-transcript-downloader</string>
-    <key>StartInterval</key>
-    <integer>7200</integer>
-    <key>StandardOutPath</key>
-    <string>/tmp/yt-transcript-watcher.stdout.log</string>
-    <key>StandardErrorPath</key>
-    <string>/tmp/yt-transcript-watcher.stderr.log</string>
-</dict>
-</plist>
-```
-
-2. Update `WorkingDirectory` and the Python path to match your setup
-3. Load the agent:
+If you have output folders that predate the watch list, `tools/recapture_channels.py` resolves their handles from the video IDs in their filenames:
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist
+# Report only — nothing is written
+python tools/recapture_channels.py --report channels-report.json
+
+# Review the report, then append the entries
+python tools/recapture_channels.py --from-report channels-report.json --apply
 ```
 
-4. To stop: `launchctl unload ~/Library/LaunchAgents/com.yt-transcript-dl.watcher.plist`
+| Option | Description |
+|--------|-------------|
+| `--output` | Output directory to scan (default: `./output`) |
+| `--config` | Config to compare against and append to (default: `./channels.yaml`) |
+| `--report` | Write results as JSON |
+| `--from-report` | Apply a previous report instead of querying YouTube |
+| `--sleep` | Seconds between lookups (default: 3) |
+| `--apply` | Append the resolved channels to `channels.yaml` |
 
 ---
 
-## Updating Summaries
+## Running a cycle manually
 
-The watcher downloads transcripts only. After a poll cycle finds new videos, it logs:
+From the browser UI, use **Run a cycle now** on the Watcher tab — this ignores both the interval and the window.
+
+From a terminal, without the service running:
+
+```bash
+yt-transcript-watch                                    # check every enabled channel once
+yt-transcript-watch --log-file logs/watcher.log -v     # with a log file and debug output
+```
+
+The CLI checks all channels from the top and does not use the resume cursor. `watch.bat` (Windows) and `watch.sh` (macOS/Linux) wrap the same command.
+
+Continuous polling is the service's job — there's no longer a looping CLI mode.
+
+---
+
+## Updating summaries
+
+The watcher downloads transcripts only. After a cycle finds new videos it logs:
 
 ```
 Summaries needing update: Bgo-Summary.md, Greg-Isenberg-Summary.md
 ```
 
-To update a summary, use the incremental update workflow in `output/Summaries/INCREMENTAL-UPDATE-TEMPLATE.md` with Claude Code.
+To update one, use the incremental update workflow in `output/Summaries/INCREMENTAL-UPDATE-TEMPLATE.md` with Claude Code.

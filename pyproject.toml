@@ -21,9 +21,10 @@ dev = [
 [project.scripts]
 yt-transcript-dl = "yt_transcript_dl.cli:main"
 yt-transcript-watch = "yt_transcript_dl.watch_cli:main"
+yt-transcript-server = "yt_transcript_dl.service:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-yt_transcript_dl = ["assets/*.mp3"]
+yt_transcript_dl = ["assets/*.mp3", "webapp/*"]

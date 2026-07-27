@@ -1,86 +1,94 @@
-"""CLI entry point for the channel watcher."""
+"""CLI entry point for a one-off watcher cycle.
+
+Continuous polling now lives in the service (``yt-transcript-server``), which
+schedules cycles inside the configured out-of-hours window. This command stays
+useful for checking every channel once, on demand or from a scheduled task.
+"""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import sys
+import threading
 from pathlib import Path
 
-from .watcher import load_config, run_poll_cycle, run_watcher
+from .config import load_config
+from .jobs import JobKind, JobManager, JobStatus
+from .watcher import watch_job
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="yt-transcript-watch",
-        description="Watch YouTube channels for new videos and download transcripts automatically.",
+        description="Check every watched channel once and download new transcripts.",
     )
     parser.add_argument(
-        "--config", "-c",
-        type=Path,
-        default=Path("channels.yaml"),
-        help="Path to channels.yaml config file (default: ./channels.yaml)",
+        "--config", "-c", type=Path, default=Path("channels.yaml"),
+        help="Path to channels.yaml (default: ./channels.yaml)",
     )
     parser.add_argument(
-        "--output", "-o",
-        type=Path,
-        default=Path("output"),
+        "--output", "-o", type=Path, default=Path("output"),
         help="Output directory (default: ./output)",
     )
     parser.add_argument(
-        "--once",
-        action="store_true",
-        help="Run a single poll cycle and exit (don't loop)",
+        "--log-file", type=Path, default=None,
+        help="Write logs to a file as well as the console",
     )
     parser.add_argument(
-        "--interval",
-        type=int,
-        default=None,
-        help="Override poll interval in minutes",
-    )
-    parser.add_argument(
-        "--log-file",
-        type=Path,
-        default=None,
-        help="Write logs to file (in addition to console)",
-    )
-    parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
+        "--verbose", "-v", action="store_true",
         help="Enable debug logging",
     )
+    # Accepted for compatibility with existing scheduled tasks and watch.bat.
+    parser.add_argument("--once", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    level = logging.DEBUG if args.verbose else logging.INFO
-    fmt = "%(asctime)s %(levelname)s: %(message)s"
-    datefmt = "%Y-%m-%d %H:%M:%S"
-
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
     if args.log_file:
         args.log_file.parent.mkdir(parents=True, exist_ok=True)
         handlers.append(logging.FileHandler(args.log_file, encoding="utf-8"))
 
-    logging.basicConfig(level=level, format=fmt, datefmt=datefmt, handlers=handlers)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        handlers=handlers,
+    )
 
     if not args.config.exists():
         logging.error("Config file not found: %s", args.config)
-        sys.exit(1)
+        return 1
 
     config = load_config(args.config, output_dir=args.output)
+    if not config.enabled_channels():
+        logging.warning("No enabled channels in %s — nothing to do.", args.config)
+        return 0
 
-    if args.interval is not None:
-        config.poll_interval_minutes = args.interval
+    jobs = JobManager()
+    finished = threading.Event()
 
-    if args.once:
-        results = run_poll_cycle(config)
-        if results:
-            total = sum(len(v) for v in results.values())
-            print(f"\nDownloaded {total} new transcript(s).")
-        else:
-            print("\nNo new videos found.")
-    else:
-        run_watcher(config)
+    job = jobs.submit(
+        JobKind.WATCH,
+        "Watcher cycle (CLI)",
+        lambda ctx: watch_job(ctx, config),
+        on_finish=lambda _job: finished.set(),
+    )
+
+    try:
+        while not finished.wait(0.5):
+            pass
+    except KeyboardInterrupt:
+        jobs.request_stop(job.id)
+        finished.wait(30)
+        return 130
+
+    print(f"\n{job.message}")
+    return 0 if job.status == JobStatus.DONE else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

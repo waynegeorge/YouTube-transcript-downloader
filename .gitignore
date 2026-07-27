@@ -16,3 +16,4 @@ logs/
 *.p12
 *.lnk
 channels.yaml
+state/

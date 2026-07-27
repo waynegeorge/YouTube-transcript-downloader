@@ -1,26 +1,19 @@
 # YouTube Transcript Downloader
 
-Download YouTube video transcripts as Markdown files — from a single video, a playlist, or an entire channel. Use the desktop GUI, the command line, or the built-in channel watcher that polls your favourite channels for new videos.
-
-![YouTube Transcript Downloader GUI](docs/screenshot.png)
+Download YouTube video transcripts as Markdown files — from a single video, a playlist, or an entire channel. It runs as a permanently available local service with a browser UI, and quietly watches your channels overnight for anything new.
 
 ## Features
 
+- **Always available** — runs as a background service under Local Server Manager and starts with Windows
+- **Browser UI** — open it in a tab; no desktop app to launch
 - **Whole channels, playlists, or single videos** — paste any YouTube URL (or a bare video ID) and it works out what to fetch
 - **Markdown output** — each video becomes a tidy `.md` file with title, channel, date, and the full transcript
-- **Skip existing videos** — re-run against the same channel and only new videos are downloaded
-- **Rate-limit friendly** — configurable delay between requests (default 61 seconds) with a countdown timer in the GUI
-- **Channel watcher** — poll a list of channels on a schedule and download anything new automatically
-- **URL history** — the GUI remembers your recently used URLs in a dropdown
-- **Cross-platform** — Windows and macOS builds, or run from source anywhere Python runs
+- **Overnight watcher** — polls every watched channel for new videos inside a configured out-of-hours window
+- **Automatic enrolment** — download a channel once and it joins the watch list on its own
+- **Never competes with itself** — one job at a time; manual downloads are blocked while the watcher is updating
+- **Rate-limit friendly** — configurable delay between requests (default 61 seconds) with a live countdown
 
 ## Installation
-
-### From a release
-
-Download the latest build for your platform from the [releases page](https://github.com/waynegeorge/YouTube-transcript-downloader/releases) and run it — no Python required.
-
-### From source
 
 Requires Python 3.10+.
 
@@ -30,19 +23,68 @@ cd YouTube-transcript-downloader
 pip install -e .
 ```
 
-## Usage
-
-### GUI
-
-Run the packaged executable, or from source:
+## Running the service
 
 ```bash
-pythonw "YouTube Transcript Downloader.pyw"
+yt-transcript-server
 ```
 
-Paste a channel, playlist, or video URL, choose an output directory, and press **Start**. The progress bar shows how far through the list you are, with a countdown to the next request.
+Then open <http://127.0.0.1:8733>.
 
-### Command line
+| Option | Description |
+|--------|-------------|
+| `--port` | Port to listen on (default: `8733`, or the `PORT` env var) |
+| `--host` | Interface to bind (default: `127.0.0.1`) |
+| `--config`, `-c` | Path to the channels config (default: `./channels.yaml`) |
+| `--output`, `-o` | Transcript output directory (default: `./output`) |
+| `--state` | Where watcher state is persisted (default: `./state/watcher.json`) |
+| `--no-watcher` | Start without the background watcher |
+| `--verbose`, `-v` | Enable debug logging |
+
+### Starting with Windows
+
+The service is designed to run under [Local Server Manager](SERVER-CONTRACT.md). Add this entry to its `servers.json`, then restart the manager:
+
+```jsonc
+{
+  "id": "yt-transcript",
+  "name": "YouTube Transcript Downloader",
+  "command": "python -u -m yt_transcript_dl.service",
+  "cwd": "B:/repos/YouTube-transcript-downloader",
+  "port": 8733,
+  "autostart": true,
+  "env": { "PYTHONUNBUFFERED": "1" }
+}
+```
+
+Register the manager itself to launch at login and the downloader comes up with your machine. **Open in browser** goes straight to the UI, and `GET /health` returns `200` for a quick check.
+
+### The browser UI
+
+| Tab | What it does |
+|-----|--------------|
+| **Download** | Paste a URL and start a job; live log, progress bar and countdown |
+| **Watcher** | Current status, last and next run, and a *Run a cycle now* button |
+| **Channels** | Add, edit, enable/disable or remove watched channels, with transcript counts |
+| **Settings** | Watch window, poll interval, request delay and language |
+
+If you start a channel or playlist without setting a limit, the UI asks how many videos to take before it begins.
+
+## The watcher
+
+The watcher checks each enabled channel for videos you don't already have and downloads their transcripts. It runs **only inside the out-of-hours window** (01:00–06:00 by default), so background polling never competes with your own downloads during the day.
+
+Because a full sweep of every channel takes longer than one night — 61 seconds between requests adds up — each cycle **resumes after the last channel it finished**. Over successive nights every channel gets its turn. If the window closes mid-cycle, the cycle stops cleanly and picks up where it left off.
+
+See [WATCHER.md](WATCHER.md) for configuration details.
+
+### One job at a time
+
+YouTube rate-limits aggressively, so the service runs a single job at a time. Starting a download while a watcher cycle is running is refused with a clear message — wait for the cycle, or stop it from the Watcher tab.
+
+## Command line
+
+The CLI still works for one-off jobs, independently of the service.
 
 ```bash
 yt-transcript-dl <url> [options]
@@ -72,37 +114,23 @@ yt-transcript-dl "https://www.youtube.com/playlist?list=PL..." --limit 50
 yt-transcript-dl https://www.youtube.com/watch?v=dQw4w9WgXcQ
 ```
 
-### Channel watcher
-
-The watcher polls a list of channels on a schedule and downloads transcripts for any new videos. Channels are configured in a `channels.yaml` file in the project root:
-
-```yaml
-channels:
-  - handle: "@SomeChannel"
-    folder: "Some Channel"        # subfolder under output/
-    summary: "Some-Channel-Summary.md"
-    enabled: true
-
-poll_interval_minutes: 120
-sleep_between_downloads: 61
-language: "en"
-```
-
-Then run:
+To check every watched channel once without the service running:
 
 ```bash
-# Poll all channels once and exit
-yt-transcript-watch --once
-
-# Keep polling on the configured interval
 yt-transcript-watch
 ```
 
-See [WATCHER.md](WATCHER.md) for the full watcher documentation, including the `watch.bat` / `watch.sh` launchers.
+## Recovering channel handles
 
-## Building
+`tools/recapture_channels.py` rebuilds watch-list entries for output folders that aren't in `channels.yaml` yet. It reads a video ID from each folder's filenames and resolves the channel handle via yt-dlp.
 
-Standalone executables are built with PyInstaller using the included spec files, and releases are produced by the GitHub Actions workflow in `.github/workflows/release.yml`. See [DISTRIBUTION.md](DISTRIBUTION.md) for packaging and code-signing details.
+```bash
+# See what it would add
+python tools/recapture_channels.py --report channels-report.json
+
+# Append the resolved entries to channels.yaml
+python tools/recapture_channels.py --from-report channels-report.json --apply
+```
 
 ## Development
 
