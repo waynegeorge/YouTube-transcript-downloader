@@ -11,6 +11,9 @@ from .url_parser import InputType, ParsedInput
 
 logger = logging.getLogger(__name__)
 
+# Listing a large channel is slow but must still be bounded — see metadata.py.
+SOCKET_TIMEOUT = 30
+
 
 def iter_video_ids(parsed: ParsedInput, limit: int | None = None) -> Iterator[str]:
     """Yield video IDs for the given parsed input.
@@ -37,6 +40,7 @@ def iter_video_ids(parsed: ParsedInput, limit: int | None = None) -> Iterator[st
         "no_warnings": True,
         "skip_download": True,
         "ignoreerrors": True,
+        "socket_timeout": SOCKET_TIMEOUT,
     }
     if limit:
         ydl_opts["playlistend"] = limit

@@ -11,11 +11,22 @@ from .file_writer import sanitise_filename, video_id_exists, write_transcript
 from .formatter import format_markdown
 from .jobs import JobCancelled, JobContext
 from .metadata import fetch_metadata
-from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
+from .transcript import (
+    RateLimited,
+    TranscriptFetchFailed,
+    TranscriptUnavailable,
+    VideoSkipped,
+    fetch_transcript,
+)
 from .url_parser import InputType, parse_input
 from .video_lister import iter_video_ids
 
 logger = logging.getLogger("yt_transcript_dl.downloader")
+
+# A long run is normally interrupted by RateLimited, but throttling can also show
+# up as a run of plain network failures. Stopping beats burning through hundreds
+# of videos that are all going to fail.
+MAX_CONSECUTIVE_FAILURES = 5
 
 
 @dataclass
@@ -80,6 +91,7 @@ def run_download(
     ctx.progress(0, total)
 
     saved = skipped = failed = 0
+    consecutive_failures = 0
     channel_folder: str | None = None
 
     for idx, video_id in enumerate(video_ids, start=1):
@@ -98,8 +110,17 @@ def run_download(
         except Exception as exc:
             ctx.log(f"Failed to fetch metadata for {video_id} — skipping ({exc})", level="warn")
             failed += 1
+            consecutive_failures += 1
             ctx.counts(failed=failed)
             ctx.progress(idx, total)
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                ctx.log(
+                    f"{consecutive_failures} videos failed in a row — stopping. "
+                    f"YouTube is most likely throttling this IP; re-run later and "
+                    f"already-downloaded videos will be skipped.",
+                    level="error",
+                )
+                break
             ctx.sleep(request.sleep if idx < total else 0)
             continue
 
@@ -124,6 +145,23 @@ def run_download(
                 level="error",
             )
             break
+        except TranscriptFetchFailed as exc:
+            # Nothing is written, so this video is picked up again on a re-run.
+            ctx.log(f"Network error on {meta.title} — will retry next run ({exc})", level="warn")
+            failed += 1
+            consecutive_failures += 1
+            ctx.counts(failed=failed)
+            ctx.progress(idx, total)
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                ctx.log(
+                    f"{consecutive_failures} videos failed in a row — stopping. "
+                    f"YouTube is most likely throttling this IP; re-run later and "
+                    f"already-downloaded videos will be skipped.",
+                    level="error",
+                )
+                break
+            ctx.sleep(request.sleep if idx < total else 0)
+            continue
 
         ctx.check_stop()
 
@@ -133,6 +171,7 @@ def run_download(
         )
         channel_folder = sanitise_filename(meta.channel)
         saved += 1
+        consecutive_failures = 0
         ctx.log(f"[{saved}] {meta.title}")
         ctx.counts(saved=saved)
         ctx.progress(idx, total)

@@ -10,6 +10,10 @@ import yt_dlp
 
 logger = logging.getLogger(__name__)
 
+# Without this yt-dlp inherits Python's global default of "no timeout", so a
+# stalled connection parks the worker thread indefinitely.
+SOCKET_TIMEOUT = 30
+
 
 @dataclass
 class VideoMetadata:
@@ -41,6 +45,7 @@ def fetch_metadata(video_id: str) -> VideoMetadata:
         "no_warnings": True,
         "skip_download": True,
         "extract_flat": False,
+        "socket_timeout": SOCKET_TIMEOUT,
     }
 
     with yt_dlp.YoutubeDL(opts) as ydl:

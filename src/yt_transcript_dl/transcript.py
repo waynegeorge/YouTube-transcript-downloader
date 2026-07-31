@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+import requests
 from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api._errors import (
     AgeRestricted,
@@ -16,7 +17,26 @@ from youtube_transcript_api._errors import (
 
 logger = logging.getLogger(__name__)
 
-_api = YouTubeTranscriptApi()
+# (connect, read) in seconds. The read timeout is what matters: YouTube can
+# answer with headers and then stall mid-body, and an untimed socket read
+# blocks forever — a job wedged that way cannot even be stopped, because the
+# worker thread never returns to check for a stop request.
+HTTP_TIMEOUT = (10, 30)
+
+
+class _TimeoutSession(requests.Session):
+    """A Session that applies HTTP_TIMEOUT unless a caller overrides it.
+
+    youtube-transcript-api makes its own requests calls without a timeout, so
+    the only way to bound them is to hand it a session that supplies one.
+    """
+
+    def request(self, *args, **kwargs):
+        kwargs.setdefault("timeout", HTTP_TIMEOUT)
+        return super().request(*args, **kwargs)
+
+
+_api = YouTubeTranscriptApi(http_client=_TimeoutSession())
 
 
 class TranscriptUnavailable(Exception):
@@ -29,6 +49,14 @@ class VideoSkipped(Exception):
 
 class RateLimited(Exception):
     """Raised when YouTube is blocking requests due to rate limiting."""
+
+
+class TranscriptFetchFailed(Exception):
+    """Raised when the network call failed and the video should be retried later.
+
+    Distinct from TranscriptUnavailable: nothing is written to disk, so a
+    subsequent run picks the video up again instead of skipping it.
+    """
 
 
 def fetch_transcript(video_id: str, language: str = "en") -> str:
@@ -50,3 +78,6 @@ def fetch_transcript(video_id: str, language: str = "en") -> str:
     except (IpBlocked, RequestBlocked) as exc:
         logger.error("Rate-limited by YouTube: %s", exc)
         raise RateLimited(str(exc))
+    except requests.exceptions.RequestException as exc:
+        logger.warning("Network error fetching transcript for %s: %s", video_id, exc)
+        raise TranscriptFetchFailed(str(exc))
