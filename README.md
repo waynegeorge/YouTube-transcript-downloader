@@ -2,6 +2,10 @@
 
 Download YouTube video transcripts as Markdown files — from a single video, a playlist, or an entire channel. It runs as a permanently available local service with a browser UI, and quietly watches your channels overnight for anything new.
 
+## Why?
+
+LLMs are trained on old data and will only find data that it believes is relevant. Having transcripts from trusted channels gives you real-time data to reference. Gives you an offline copy to work with as you see fit.
+
 ## Features
 
 - **Always available** — runs as a background service under Local Server Manager and starts with Windows
