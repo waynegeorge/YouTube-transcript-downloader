@@ -1,4 +1,4 @@
-"""Application state: owns the config, the job runner and the scheduler."""
+"""Application state: owns the config, the job manager and the watch runner."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from .downloader import DownloadRequest, run_download
 from .file_writer import sanitise_filename
 from .history import add_url, load_history
 from .jobs import Job, JobKind, JobManager
-from .scheduler import WatchScheduler
+from .runner import WatchRunner
 from .url_parser import parse_input
 from .watcher import existing_video_ids
 
@@ -42,7 +42,7 @@ class App:
         self._config = load_config(self.config_path, output_dir=self.output_dir)
 
         self.jobs = JobManager()
-        self.scheduler = WatchScheduler(self.jobs, self.get_config, self.state_path)
+        self.watch_runner = WatchRunner(self.jobs, self.get_config, self.state_path)
 
     # ── config access ─────────────────────────────────────────
 
@@ -53,13 +53,13 @@ class App:
     def reload_config(self) -> WatcherConfig:
         with self._config_lock:
             self._config = load_config(self.config_path, output_dir=self.output_dir)
-        self.scheduler.notify_config_changed()
+        self.watch_runner.notify_config_changed()
         return self._config
 
     def _persist(self) -> None:
         """Save the current config. Caller must hold the config lock."""
         save_config(self.config_path, self._config)
-        self.scheduler.notify_config_changed()
+        self.watch_runner.notify_config_changed()
 
     # ── channels ──────────────────────────────────────────────
 
@@ -181,18 +181,6 @@ class App:
         with self._config_lock:
             config = self._config
 
-            if "watcherEnabled" in payload:
-                config.watcher_enabled = bool(payload["watcherEnabled"])
-            if "windowEnabled" in payload:
-                config.watch_window_enabled = bool(payload["windowEnabled"])
-            if "windowStart" in payload:
-                config.watch_window_start = _validate_time(payload["windowStart"])
-            if "windowEnd" in payload:
-                config.watch_window_end = _validate_time(payload["windowEnd"])
-            if "pollIntervalMinutes" in payload:
-                config.poll_interval_minutes = _positive_int(
-                    payload["pollIntervalMinutes"], "Poll interval", minimum=5,
-                )
             if "sleepBetweenDownloads" in payload:
                 config.sleep_between_downloads = _positive_number(
                     payload["sleepBetweenDownloads"], "Sleep between downloads",
@@ -208,7 +196,7 @@ class App:
 
             self._persist()
 
-        return self.scheduler.snapshot()
+        return self.watch_runner.snapshot()
 
     # ── jobs ──────────────────────────────────────────────────
 
@@ -253,16 +241,11 @@ class App:
         return {
             "job": state["job"],
             "busy": state["busy"],
-            "scheduler": self.scheduler.snapshot(),
+            "watcher": self.watch_runner.snapshot(),
             "settings": {
                 "language": config.language,
                 "sleepBetweenDownloads": config.sleep_between_downloads,
-                "pollIntervalMinutes": config.poll_interval_minutes,
                 "checkLimit": config.check_limit,
-                "watcherEnabled": config.watcher_enabled,
-                "windowEnabled": config.watch_window_enabled,
-                "windowStart": config.watch_window_start,
-                "windowEnd": config.watch_window_end,
                 "outputDir": str(self.output_dir.resolve()),
                 "configPath": str(self.config_path.resolve()),
             },
@@ -272,16 +255,6 @@ class App:
 
 
 # ── validation helpers ────────────────────────────────────────
-
-def _validate_time(value) -> str:
-    from .config import _TIME_RE
-
-    text = str(value).strip()
-    if not _TIME_RE.match(text):
-        raise ValueError(f"{text!r} is not a valid time — use HH:MM.")
-    hours, minutes = text.split(":")
-    return f"{int(hours):02d}:{minutes}"
-
 
 def _positive_int(value, label: str, minimum: int = 1) -> int:
     try:

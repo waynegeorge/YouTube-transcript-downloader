@@ -228,7 +228,7 @@ class JobManager:
         self._publish({"type": "job", "job": job})
 
     def publish(self, event: dict) -> None:
-        """Publish an arbitrary event (used by the scheduler for its own state)."""
+        """Publish an arbitrary event (used by the watch runner for its own state)."""
         self._publish(event)
 
     # ── logging ───────────────────────────────────────────────

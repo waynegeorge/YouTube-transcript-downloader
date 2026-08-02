@@ -1,6 +1,6 @@
 # YouTube Transcript Downloader
 
-Download YouTube video transcripts as Markdown files — from a single video, a playlist, or an entire channel. It runs as a permanently available local service with a browser UI, and quietly watches your channels overnight for anything new.
+Download YouTube video transcripts as Markdown files — from a single video, a playlist, or an entire channel. It runs as a permanently available local service with a browser UI, and keeps a watch list of channels you can update with one click.
 
 ## Why?
 
@@ -12,7 +12,7 @@ LLMs are trained on old data and will only find data that it believes is relevan
 - **Browser UI** — open it in a tab; no desktop app to launch
 - **Whole channels, playlists, or single videos** — paste any YouTube URL (or a bare video ID) and it works out what to fetch
 - **Markdown output** — each video becomes a tidy `.md` file with title, channel, date, and the full transcript
-- **Overnight watcher** — polls every watched channel for new videos inside a configured out-of-hours window
+- **On-demand watcher** — update a single watched channel, or all of them, with one click; nothing runs automatically
 - **Automatic enrolment** — download a channel once and it joins the watch list on its own
 - **Never competes with itself** — one job at a time; manual downloads are blocked while the watcher is updating
 - **Rate-limit friendly** — configurable delay between requests (default 61 seconds) with a live countdown
@@ -42,7 +42,6 @@ Then open <http://127.0.0.1:8733>.
 | `--config`, `-c` | Path to the channels config (default: `./channels.yaml`) |
 | `--output`, `-o` | Transcript output directory (default: `./output`) |
 | `--state` | Where watcher state is persisted (default: `./state/watcher.json`) |
-| `--no-watcher` | Start without the background watcher |
 | `--verbose`, `-v` | Enable debug logging |
 
 ### Starting with Windows
@@ -68,23 +67,23 @@ Register the manager itself to launch at login and the downloader comes up with 
 | Tab | What it does |
 |-----|--------------|
 | **Download** | Paste a URL and start a job; live log, progress bar and countdown |
-| **Watcher** | Current status, last and next run, and a *Run a cycle now* button |
-| **Channels** | Add, edit, enable/disable or remove watched channels, with transcript counts |
-| **Settings** | Watch window, poll interval, request delay and language |
+| **Watcher** | Last run and result, and an *Update all channels* button |
+| **Channels** | Add, edit, update, enable/disable or remove watched channels, with transcript counts; handles link to the channel on YouTube |
+| **Settings** | Request delay, videos checked per channel, and language |
 
 If you start a channel or playlist without setting a limit, the UI asks how many videos to take before it begins.
 
 ## The watcher
 
-The watcher checks each enabled channel for videos you don't already have and downloads their transcripts. It runs **only inside the out-of-hours window** (01:00–06:00 by default), so background polling never competes with your own downloads during the day.
+The watcher checks watched channels for videos you don't already have and downloads their transcripts. **Nothing runs automatically** — press *Update* next to a channel in the Channels tab to check just that one, or *Update all channels* on the Watcher tab for a full sweep.
 
-Because a full sweep of every channel takes longer than one night — 61 seconds between requests adds up — each cycle **resumes after the last channel it finished**. Over successive nights every channel gets its turn. If the window closes mid-cycle, the cycle stops cleanly and picks up where it left off.
+A full sweep can take a while — 61 seconds between requests adds up — so if you stop one mid-way, the next sweep **resumes after the last channel it finished** rather than starting from the top.
 
 See [WATCHER.md](WATCHER.md) for configuration details.
 
 ### One job at a time
 
-YouTube rate-limits aggressively, so the service runs a single job at a time. Starting a download while a watcher cycle is running is refused with a clear message — wait for the cycle, or stop it from the Watcher tab.
+YouTube rate-limits aggressively, so the service runs a single job at a time. Starting a download while a watcher update is running is refused with a clear message — wait for it, or stop it from the Watcher tab.
 
 ## Command line
 

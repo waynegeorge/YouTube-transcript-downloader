@@ -49,10 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--state", type=Path, default=Path("state/watcher.json"),
         help="Where watcher state is persisted (default: ./state/watcher.json)",
     )
-    parser.add_argument(
-        "--no-watcher", action="store_true",
-        help="Start without the background watcher (it can be enabled in the UI)",
-    )
+    # Accepted for compatibility with existing shortcuts; there is no longer a
+    # background watcher to suppress — updates only run when asked from the UI.
+    parser.add_argument("--no-watcher", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--verbose", "-v", action="store_true",
         help="Enable debug logging",
@@ -89,11 +88,6 @@ def main(argv: list[str] | None = None) -> int:
         state_path=args.state.resolve(),
     )
 
-    if args.no_watcher:
-        logger.info("Watcher suppressed by --no-watcher")
-    else:
-        app.scheduler.start()
-
     try:
         httpd = serve(app, args.host, args.port)
     except OSError as exc:
@@ -111,10 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("Output directory: %s", output_dir)
     logger.info("Config: %s", app.config_path)
     logger.info(
-        "Watching %d of %d channel(s); window %s",
+        "Watching %d of %d channel(s); updates run only when requested from the UI",
         len(config.enabled_channels()), len(config.channels),
-        f"{config.watch_window_start}–{config.watch_window_end}"
-        if config.watch_window_enabled else "any time",
     )
 
     try:
@@ -122,7 +114,6 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         logger.info("Shutting down")
     finally:
-        app.scheduler.shutdown()
         httpd.server_close()
 
     return 0

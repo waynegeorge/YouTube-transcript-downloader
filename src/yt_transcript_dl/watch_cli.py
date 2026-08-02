@@ -1,8 +1,7 @@
 """CLI entry point for a one-off watcher cycle.
 
-Continuous polling now lives in the service (``yt-transcript-server``), which
-schedules cycles inside the configured out-of-hours window. This command stays
-useful for checking every channel once, on demand or from a scheduled task.
+The watcher never runs on its own — updates are triggered from the web UI or
+by this command, which checks every enabled channel once and exits.
 """
 
 from __future__ import annotations

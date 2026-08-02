@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
 import queue
 import threading
 from http import HTTPStatus
@@ -121,6 +122,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "/api/settings": self._update_settings,
                 "/api/channels": self._upsert_channel,
                 "/api/channels/enabled": self._toggle_channel,
+                "/api/channels/update": self._update_channel_now,
                 "/api/channels/delete": self._delete_channel,
                 "/api/config/reload": self._reload_config,
             }.get(path)
@@ -148,7 +150,18 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _run_watcher(self, payload: dict) -> None:
         try:
-            job = self.app.scheduler.run_now()
+            job = self.app.watch_runner.run_all()
+        except JobBusy as busy:
+            return self._error(self._busy_message(busy), HTTPStatus.CONFLICT,
+                               job=busy.current.to_dict())
+        self._json({"job": job.to_dict()})
+
+    def _update_channel_now(self, payload: dict) -> None:
+        handle = str(payload.get("handle", ""))
+        try:
+            job = self.app.watch_runner.run_channel(handle)
+        except LookupError as exc:
+            return self._error(str(exc), HTTPStatus.NOT_FOUND)
         except JobBusy as busy:
             return self._error(self._busy_message(busy), HTTPStatus.CONFLICT,
                                job=busy.current.to_dict())
@@ -177,7 +190,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._json({"delivered": delivered})
 
     def _update_settings(self, payload: dict) -> None:
-        self._json({"scheduler": self.app.update_settings(payload)})
+        self._json({"watcher": self.app.update_settings(payload)})
 
     def _upsert_channel(self, payload: dict) -> None:
         result = self.app.upsert_channel(
@@ -227,7 +240,7 @@ class RequestHandler(BaseHTTPRequestHandler):
     # ── server-sent events ────────────────────────────────────
 
     def _stream_events(self) -> None:
-        """Stream job/log/scheduler events until the browser disconnects."""
+        """Stream job/log/watcher events until the browser disconnects."""
         listener = self.app.jobs.subscribe()
 
         self.send_response(HTTPStatus.OK)
@@ -261,7 +274,10 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second instance bind an already-served
+    # port, silently splitting requests between processes. Windows doesn't
+    # need it to rebind after a restart, so only POSIX gets it.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, address: tuple[str, int], app: App) -> None:
         handler = type("BoundHandler", (RequestHandler,), {"app": app})

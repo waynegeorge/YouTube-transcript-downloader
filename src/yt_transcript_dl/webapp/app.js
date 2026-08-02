@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   job: null,
-  scheduler: null,
+  watcher: null,
   settings: null,
   channels: [],
   editingHandle: null,
@@ -137,6 +137,7 @@ function renderJob(job) {
   $("stop-btn").disabled = !busy || job.kind !== "download";
   $("watch-now").disabled = busy;
   $("watch-stop").disabled = !watcherRunning;
+  document.querySelectorAll(".btn-update").forEach((btn) => { btn.disabled = busy; });
 
   renderPrompt(job);
 }
@@ -153,7 +154,7 @@ function renderPrompt(job) {
   $("prompt-count").focus();
 }
 
-// ── Scheduler rendering ─────────────────────────────────────
+// ── Watcher rendering ───────────────────────────────────────
 
 function formatStamp(iso) {
   if (!iso) return "—";
@@ -165,45 +166,29 @@ function formatStamp(iso) {
   return sameDay ? `${time} today` : `${date.toLocaleDateString()} ${time}`;
 }
 
-function renderScheduler(scheduler) {
-  if (!scheduler) return;
-  state.scheduler = scheduler;
+function renderWatcher(watcher) {
+  if (!watcher) return;
+  state.watcher = watcher;
 
   const pill = $("watcher-state");
-  if (!scheduler.enabled) {
-    pill.textContent = "Disabled";
-    pill.className = "pill pill-muted";
-  } else if (state.job && state.job.active && state.job.kind === "watch") {
+  if (state.job && state.job.active && state.job.kind === "watch") {
     pill.textContent = "Updating now";
     pill.className = "pill pill-busy";
-  } else if (scheduler.inWindow) {
-    pill.textContent = "Enabled · in window";
-    pill.className = "pill pill-ok";
   } else {
-    pill.textContent = "Enabled · outside window";
-    pill.className = "pill pill-warn";
+    pill.textContent = "Manual";
+    pill.className = "pill pill-muted";
   }
 
   $("w-channels").textContent =
-    `${scheduler.channelCount} of ${scheduler.totalChannels} channel(s)`;
-  $("w-window").textContent = scheduler.windowEnabled
-    ? `${scheduler.windowStart} – ${scheduler.windowEnd}`
-    : "Any time";
-  $("w-interval").textContent = `Every ${scheduler.pollIntervalMinutes} minutes`;
-  $("w-last").textContent = formatStamp(scheduler.lastPollAt);
-  $("w-next").textContent = scheduler.enabled ? formatStamp(scheduler.nextRunAt) : "—";
-  $("w-result").textContent = scheduler.lastResult || "—";
+    `${watcher.channelCount} of ${watcher.totalChannels} channel(s)`;
+  $("w-last").textContent = formatStamp(watcher.lastRunAt);
+  $("w-result").textContent = watcher.lastResult || "—";
 }
 
 function renderSettings(settings) {
   if (!settings) return;
   state.settings = settings;
 
-  $("s-watcher").checked = settings.watcherEnabled;
-  $("s-window").checked = settings.windowEnabled;
-  $("s-start").value = settings.windowStart;
-  $("s-end").value = settings.windowEnd;
-  $("s-interval").value = settings.pollIntervalMinutes;
   $("s-sleep").value = settings.sleepBetweenDownloads;
   $("s-check").value = settings.checkLimit;
   $("s-language").value = settings.language;
@@ -224,7 +209,7 @@ function renderHistory(history) {
 
 function applySnapshot(snapshot) {
   renderJob(snapshot.job);
-  renderScheduler(snapshot.scheduler);
+  renderWatcher(snapshot.watcher);
   renderSettings(snapshot.settings);
   renderHistory(snapshot.history);
   replaceLog(snapshot.log);
@@ -263,10 +248,10 @@ function connect() {
         break;
       case "job":
         renderJob(data.job);
-        renderScheduler(state.scheduler);
+        renderWatcher(state.watcher);
         break;
-      case "scheduler":
-        renderScheduler(data.scheduler);
+      case "watcher":
+        renderWatcher(data.watcher);
         break;
       case "finished":
         renderJob(data.job);
@@ -363,16 +348,11 @@ $("settings-form").addEventListener("submit", async (event) => {
   showNotice($("settings-notice"), "");
   try {
     const result = await api("/api/settings", {
-      watcherEnabled: $("s-watcher").checked,
-      windowEnabled: $("s-window").checked,
-      windowStart: $("s-start").value,
-      windowEnd: $("s-end").value,
-      pollIntervalMinutes: $("s-interval").value,
       sleepBetweenDownloads: $("s-sleep").value,
       checkLimit: $("s-check").value,
       language: $("s-language").value,
     });
-    renderScheduler(result.scheduler);
+    renderWatcher(result.watcher);
     showNotice($("settings-notice"), "Settings saved.", "ok");
   } catch (error) {
     showNotice($("settings-notice"), error.message);
@@ -433,7 +413,13 @@ function renderChannels(channels) {
 
     const handleCell = document.createElement("td");
     handleCell.className = "handle";
-    handleCell.textContent = channel.handle;
+    const handleLink = document.createElement("a");
+    // Handles are "@name" or "channel/UC…" — both are valid youtube.com paths.
+    handleLink.href = `https://www.youtube.com/${channel.handle}`;
+    handleLink.target = "_blank";
+    handleLink.rel = "noopener";
+    handleLink.textContent = channel.handle;
+    handleCell.append(handleLink);
 
     const folderCell = document.createElement("td");
     folderCell.textContent = channel.folder;
@@ -450,6 +436,22 @@ function renderChannels(channels) {
 
     const actionCell = document.createElement("td");
     actionCell.className = "col-actions";
+
+    const updateBtn = document.createElement("button");
+    updateBtn.type = "button";
+    updateBtn.className = "btn-link btn-update";
+    updateBtn.textContent = "Update";
+    updateBtn.title = `Check ${channel.handle} for new videos now`;
+    updateBtn.disabled = Boolean(state.job && state.job.active);
+    updateBtn.addEventListener("click", async () => {
+      showNotice($("channel-error"), "");
+      try {
+        const result = await api("/api/channels/update", { handle: channel.handle });
+        renderJob(result.job);
+      } catch (error) {
+        showNotice($("channel-error"), error.message);
+      }
+    });
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
@@ -473,7 +475,7 @@ function renderChannels(channels) {
       }
     });
 
-    actionCell.append(editBtn, deleteBtn);
+    actionCell.append(updateBtn, editBtn, deleteBtn);
     tr.append(onCell, handleCell, folderCell, countCell, actionCell);
     return tr;
   });
@@ -531,6 +533,4 @@ $("channel-form").addEventListener("submit", async (event) => {
   }
   await loadChannels();
   connect();
-  // Keep "next run" honest without waiting for a server event.
-  setInterval(() => renderScheduler(state.scheduler), 30000);
 })();

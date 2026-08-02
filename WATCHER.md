@@ -1,38 +1,37 @@
 # YouTube Transcript Watcher
 
-Polls tracked YouTube channels for new videos and downloads their transcripts. The watcher runs inside the service (`yt-transcript-server`) and is managed from the browser UI.
+Checks tracked YouTube channels for new videos and downloads their transcripts. The watcher runs inside the service (`yt-transcript-server`) and is driven entirely from the browser UI — **nothing runs automatically**.
 
 ---
 
 ## How it works
 
-1. For each enabled channel, fetch the most recent video IDs via yt-dlp (15 by default)
-2. Compare them against the transcripts already on disk, matched by the video ID in each filename
-3. Download transcripts for anything new, using the same pipeline as a manual download
-4. Wait 61 seconds between requests so YouTube doesn't rate-limit the IP
-5. Log which summary files need updating
+Updates start in one of two ways:
 
-### The out-of-hours window
+- **Update** next to a channel in the **Channels** tab checks just that channel
+- **Update all channels** on the **Watcher** tab sweeps every enabled channel once
 
-Polling is confined to a time window — **01:00 to 06:00** by default — so it never competes with your own downloads during the day. A window whose start is later than its end wraps over midnight (e.g. `22:00`–`04:00`).
+For each channel checked, the watcher:
 
-Set `watch_window_enabled: false`, or untick the box in **Settings**, to let it poll at any hour.
+1. Fetches the most recent video IDs via yt-dlp (15 by default)
+2. Compares them against the transcripts already on disk, matched by the video ID in each filename
+3. Downloads transcripts for anything new, using the same pipeline as a manual download
+4. Waits 61 seconds between requests so YouTube doesn't rate-limit the IP
+5. Logs which summary files need updating
 
-### Resuming between nights
+### Resuming a stopped sweep
 
-A full sweep of every channel takes longer than one night: 61 seconds between requests, times the number of channels, plus a further 61 seconds per video downloaded. With several dozen channels a cycle cannot finish inside a five-hour window.
+A full sweep takes a while: 61 seconds between requests, times the number of channels, plus a further 61 seconds per video downloaded. If you stop a sweep part-way through, the next one **resumes after the last channel it finished** rather than starting from the top. The position is stored in `state/watcher.json` and survives a restart.
 
-So each cycle **resumes after the last channel the previous cycle finished**, rather than starting from the top. Over successive nights every channel gets its turn. The position is stored in `state/watcher.json` and survives a restart.
-
-When the window closes mid-cycle the service stops the cycle cleanly and the next one continues from there.
+Single-channel updates don't move this cursor.
 
 ### One job at a time
 
-The service runs a single job at a time. While a watcher cycle is in flight, starting a manual download is refused with an explanatory message. Stop the cycle from the **Watcher** tab if you need the slot immediately — it resumes from the same place next time.
+The service runs a single job at a time. While a watcher update is in flight, starting a manual download is refused with an explanatory message. Stop the update from the **Watcher** tab if you need the slot immediately — a full sweep resumes from the same place next time.
 
 ### Rate limiting
 
-If YouTube blocks the IP mid-cycle, the watcher logs the error and ends the cycle early. The remaining channels are picked up on the next run.
+If YouTube blocks the IP mid-sweep, the watcher logs the error and ends the sweep early. The remaining channels are picked up on the next run.
 
 Channel listings have a 60-second timeout; a channel that fails to list is skipped and retried next cycle.
 
@@ -55,14 +54,9 @@ channels:
 ### Global settings
 
 ```yaml
-poll_interval_minutes: 120     # How often a cycle becomes due
 sleep_between_downloads: 61    # Seconds between YouTube requests
 language: "en"                 # Preferred transcript language
 check_limit: 15                # Recent videos inspected per channel
-watcher_enabled: true          # Master switch
-watch_window_enabled: true     # Confine polling to the window below
-watch_window_start: "01:00"
-watch_window_end: "06:00"
 ```
 
 > `channels.yaml` is rewritten whenever the UI saves, so comments beyond the generated header are not preserved.
@@ -79,7 +73,7 @@ The folder must match the directory name under `output/` for existing transcript
 
 ### Disabling a channel
 
-Untick it in the **Channels** tab, or set `enabled: false`. Its transcripts are kept; it's simply skipped when polling.
+Untick it in the **Channels** tab, or set `enabled: false`. Its transcripts are kept; it's simply skipped by **Update all channels**. Its own **Update** button still works.
 
 ---
 
@@ -106,11 +100,9 @@ python tools/recapture_channels.py --from-report channels-report.json --apply
 
 ---
 
-## Running a cycle manually
+## Running from a terminal
 
-From the browser UI, use **Run a cycle now** on the Watcher tab — this ignores both the interval and the window.
-
-From a terminal, without the service running:
+Without the service running:
 
 ```bash
 yt-transcript-watch                                    # check every enabled channel once
@@ -118,8 +110,6 @@ yt-transcript-watch --log-file logs/watcher.log -v     # with a log file and deb
 ```
 
 The CLI checks all channels from the top and does not use the resume cursor. `watch.bat` (Windows) and `watch.sh` (macOS/Linux) wrap the same command.
-
-Continuous polling is the service's job — there's no longer a looping CLI mode.
 
 ---
 

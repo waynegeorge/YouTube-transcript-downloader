@@ -102,23 +102,20 @@
           <span id="watcher-state" class="pill pill-muted">—</span>
         </div>
         <p class="hint">
-          Polls every enabled channel for new videos and downloads their transcripts.
-          It runs only inside the window below, so it never competes with your own
-          downloads during the day.
+          Checks watched channels for new videos and downloads their transcripts.
+          Nothing runs automatically — update a single channel from the Channels
+          tab, or every enabled channel at once here.
         </p>
 
         <dl class="stats">
           <div><dt>Watching</dt><dd id="w-channels">—</dd></div>
-          <div><dt>Window</dt><dd id="w-window">—</dd></div>
-          <div><dt>Interval</dt><dd id="w-interval">—</dd></div>
           <div><dt>Last run</dt><dd id="w-last">—</dd></div>
-          <div><dt>Next run</dt><dd id="w-next">—</dd></div>
           <div><dt>Last result</dt><dd id="w-result">—</dd></div>
         </dl>
 
         <div class="actions">
-          <button type="button" id="watch-now" class="btn btn-primary">Run a cycle now</button>
-          <button type="button" id="watch-stop" class="btn btn-danger" disabled>Stop cycle</button>
+          <button type="button" id="watch-now" class="btn btn-primary">Update all channels</button>
+          <button type="button" id="watch-stop" class="btn btn-danger" disabled>Stop update</button>
         </div>
         <p id="watcher-error" class="notice notice-error" hidden></p>
       </div>
@@ -177,25 +174,7 @@
       <div class="card">
         <h2>Watcher settings</h2>
         <form id="settings-form" autocomplete="off">
-          <div class="field field-check">
-            <label><input id="s-watcher" type="checkbox"> Watcher enabled</label>
-          </div>
-          <div class="field field-check">
-            <label><input id="s-window" type="checkbox"> Restrict to out-of-hours window</label>
-          </div>
           <div class="field-row">
-            <div class="field">
-              <label for="s-start">Window start</label>
-              <input id="s-start" type="time" required>
-            </div>
-            <div class="field">
-              <label for="s-end">Window end</label>
-              <input id="s-end" type="time" required>
-            </div>
-            <div class="field">
-              <label for="s-interval">Poll interval (min)</label>
-              <input id="s-interval" type="number" min="5" required>
-            </div>
             <div class="field">
               <label for="s-sleep">Sleep between requests (s)</label>
               <input id="s-sleep" type="number" min="0" required>

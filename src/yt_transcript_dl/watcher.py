@@ -217,6 +217,38 @@ def summarise_results(config: WatcherConfig, results: dict[str, list[str]]) -> s
     return message
 
 
+def update_channel_job(ctx: JobContext, config: WatcherConfig, channel: ChannelConfig) -> str:
+    """Job body for a manual, single-channel update."""
+    ctx.progress(0, 1)
+    saved = 0
+
+    def on_saved() -> None:
+        nonlocal saved
+        saved += 1
+        ctx.counts(saved=saved)
+
+    try:
+        new_ids = check_channel(
+            ctx, channel, config.output_dir,
+            language=config.language,
+            sleep=config.sleep_between_downloads,
+            check_limit=config.check_limit,
+            on_saved=on_saved,
+        )
+    except RateLimited:
+        ctx.log("Rate-limited by YouTube — stopping this update", level="error")
+        ctx.progress(1, 1)
+        return f"Rate-limited after {saved} download(s) for {channel.handle}."
+
+    ctx.progress(1, 1)
+    if not new_ids:
+        return f"No new videos for {channel.handle}."
+    message = f"{len(new_ids)} new transcript(s) for {channel.handle}."
+    if channel.summary:
+        message += f" Summary needing update: {channel.summary}"
+    return message
+
+
 def watch_job(
     ctx: JobContext,
     config: WatcherConfig,
@@ -244,6 +276,7 @@ __all__ = [
     "run_poll_cycle",
     "rotate_channels",
     "summarise_results",
+    "update_channel_job",
     "watch_job",
     "existing_video_ids",
 ]
