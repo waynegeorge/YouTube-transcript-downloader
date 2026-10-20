@@ -10,7 +10,7 @@ from typing import Callable
 from .file_writer import sanitise_filename, video_id_exists, write_transcript
 from .formatter import format_markdown
 from .jobs import JobCancelled, JobContext
-from .metadata import fetch_metadata
+from .metadata import SignInRequired, fetch_metadata
 from .transcript import (
     RateLimited,
     TranscriptFetchFailed,
@@ -38,6 +38,7 @@ class DownloadRequest:
     start: int = 1
     sleep: float = 61
     skip_existing: bool = True
+    cookie_file: Path | None = None
 
 
 def run_download(
@@ -106,7 +107,16 @@ def run_download(
             continue
 
         try:
-            meta = fetch_metadata(video_id)
+            meta = fetch_metadata(video_id, cookie_file=request.cookie_file)
+        except SignInRequired as exc:
+            # Not throttling, so it mustn't count towards the consecutive-failure
+            # stop: a channel can have long runs of members-only videos.
+            ctx.log(f"Skipped {video_id}: {exc}", level="warn")
+            skipped += 1
+            ctx.counts(skipped=skipped)
+            ctx.progress(idx, total)
+            ctx.sleep(request.sleep if idx < total else 0)
+            continue
         except Exception as exc:
             ctx.log(f"Failed to fetch metadata for {video_id} — skipping ({exc})", level="warn")
             failed += 1
@@ -128,7 +138,10 @@ def run_download(
 
         transcript_text: str | None = None
         try:
-            transcript_text = fetch_transcript(video_id, language=request.language)
+            transcript_text = fetch_transcript(
+                video_id, language=request.language,
+                cookie_file=request.cookie_file if meta.signed_in else None,
+            )
         except TranscriptUnavailable:
             pass  # a placeholder is written instead
         except VideoSkipped:
@@ -172,7 +185,7 @@ def run_download(
         channel_folder = sanitise_filename(meta.channel)
         saved += 1
         consecutive_failures = 0
-        ctx.log(f"[{saved}] {meta.title}")
+        ctx.log(f"[{saved}] {meta.title}" + (" (signed in)" if meta.signed_in else ""))
         ctx.counts(saved=saved)
         ctx.progress(idx, total)
 

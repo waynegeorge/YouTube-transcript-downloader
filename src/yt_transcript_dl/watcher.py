@@ -18,7 +18,13 @@ from .file_writer import sanitise_filename, write_transcript
 from .formatter import format_markdown
 from .jobs import JobContext
 from .metadata import fetch_metadata
-from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
+from .transcript import (
+    RateLimited,
+    TranscriptFetchFailed,
+    TranscriptUnavailable,
+    VideoSkipped,
+    fetch_transcript,
+)
 from .url_parser import InputType, ParsedInput
 from .video_lister import iter_video_ids
 
@@ -66,6 +72,7 @@ def check_channel(
     language: str = "en",
     sleep: float = 61,
     check_limit: int = 15,
+    cookie_file: Path | None = None,
     on_saved: Callable[[], None] | None = None,
 ) -> list[str]:
     """Download transcripts for any videos of *channel* not already on disk.
@@ -100,7 +107,7 @@ def check_channel(
         ctx.check_stop()
 
         try:
-            meta = fetch_metadata(video_id)
+            meta = fetch_metadata(video_id, cookie_file=cookie_file)
         except Exception as exc:
             ctx.log(f"  Failed to fetch metadata for {video_id} — skipping ({exc})",
                     level="warn")
@@ -108,7 +115,10 @@ def check_channel(
 
         transcript_text: str | None = None
         try:
-            transcript_text = fetch_transcript(video_id, language=language)
+            transcript_text = fetch_transcript(
+                video_id, language=language,
+                cookie_file=cookie_file if meta.signed_in else None,
+            )
         except TranscriptUnavailable:
             pass  # a placeholder is written instead
         except VideoSkipped:
@@ -118,11 +128,19 @@ def check_channel(
             ctx.log(f"  Rate-limited — stopping downloads for {channel.handle} ({exc})",
                     level="error")
             raise
+        except TranscriptFetchFailed as exc:
+            # Nothing is written, so the next update picks this video up again.
+            # Left uncaught, one network blip would end the whole sweep.
+            ctx.log(f"  Network error on {meta.title} — will retry next update ({exc})",
+                    level="warn")
+            if index < len(new_ids):
+                ctx.sleep(sleep)
+            continue
 
         markdown = format_markdown(meta, transcript_text)
         write_transcript(output_dir, channel.folder, meta.title, meta.video_id, markdown)
         downloaded.append(video_id)
-        ctx.log(f"  Downloaded: {meta.title}")
+        ctx.log(f"  Downloaded: {meta.title}" + (" (signed in)" if meta.signed_in else ""))
         if on_saved is not None:
             on_saved()
 
@@ -178,6 +196,7 @@ def run_poll_cycle(
                 language=config.language,
                 sleep=config.sleep_between_downloads,
                 check_limit=config.check_limit,
+                cookie_file=config.cookie_file,
                 on_saved=lambda: ctx.counts(saved=saved_total + 1),
             )
         except RateLimited:
@@ -233,6 +252,7 @@ def update_channel_job(ctx: JobContext, config: WatcherConfig, channel: ChannelC
             language=config.language,
             sleep=config.sleep_between_downloads,
             check_limit=config.check_limit,
+            cookie_file=config.cookie_file,
             on_saved=on_saved,
         )
     except RateLimited:

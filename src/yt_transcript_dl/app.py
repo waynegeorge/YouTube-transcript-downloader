@@ -14,6 +14,7 @@ from .config import (
     save_config,
     summary_name_for,
 )
+from .cookies import COOKIE_FILENAME, cookie_file_status, save_cookie_file
 from .downloader import DownloadRequest, run_download
 from .file_writer import sanitise_filename
 from .history import add_url, load_history
@@ -37,14 +38,21 @@ class App:
         self.config_path = Path(config_path)
         self.output_dir = Path(output_dir)
         self.state_path = Path(state_path)
+        # Beside the watcher state, so it sits in the git-ignored state/ folder.
+        self.cookie_path = self.state_path.parent / COOKIE_FILENAME
 
         self._config_lock = threading.RLock()
-        self._config = load_config(self.config_path, output_dir=self.output_dir)
+        self._config = self._load()
 
         self.jobs = JobManager()
         self.watch_runner = WatchRunner(self.jobs, self.get_config, self.state_path)
 
     # ── config access ─────────────────────────────────────────
+
+    def _load(self) -> WatcherConfig:
+        config = load_config(self.config_path, output_dir=self.output_dir)
+        config.cookie_file = self.cookie_path if self.cookie_path.is_file() else None
+        return config
 
     def get_config(self) -> WatcherConfig:
         with self._config_lock:
@@ -52,7 +60,7 @@ class App:
 
     def reload_config(self) -> WatcherConfig:
         with self._config_lock:
-            self._config = load_config(self.config_path, output_dir=self.output_dir)
+            self._config = self._load()
         self.watch_runner.notify_config_changed()
         return self._config
 
@@ -198,6 +206,30 @@ class App:
 
         return self.watch_runner.snapshot()
 
+    # ── sign-in cookies ───────────────────────────────────────
+
+    def _ensure_idle_for_cookies(self) -> None:
+        # yt-dlp rewrites the cookie file when a request finishes, so a running
+        # job would overwrite a fresh upload with the cookies it started with.
+        if self.jobs.is_busy():
+            raise ValueError("Stop the running job before changing the cookies.")
+
+    def save_cookies(self, text: str) -> dict:
+        self._ensure_idle_for_cookies()
+        count = save_cookie_file(self.cookie_path, text)
+        with self._config_lock:
+            self._config.cookie_file = self.cookie_path
+        logger.info("Saved %d YouTube cookie(s) to %s", count, self.cookie_path)
+        return {"kept": count, **cookie_file_status(self.cookie_path)}
+
+    def remove_cookies(self) -> dict:
+        self._ensure_idle_for_cookies()
+        self.cookie_path.unlink(missing_ok=True)
+        with self._config_lock:
+            self._config.cookie_file = None
+        logger.info("Removed YouTube cookies")
+        return cookie_file_status(None)
+
     # ── jobs ──────────────────────────────────────────────────
 
     def start_download(self, payload: dict) -> Job:
@@ -219,6 +251,7 @@ class App:
                 payload.get("sleep", config.sleep_between_downloads), "Sleep",
             ),
             skip_existing=bool(payload.get("skipExisting", True)),
+            cookie_file=config.cookie_file,
         )
         if request.start < 1:
             raise ValueError("Start must be 1 or greater.")
@@ -248,6 +281,7 @@ class App:
                 "checkLimit": config.check_limit,
                 "outputDir": str(self.output_dir.resolve()),
                 "configPath": str(self.config_path.resolve()),
+                "cookies": cookie_file_status(config.cookie_file),
             },
             "history": self.history(),
             "log": self.jobs.recent_log(),

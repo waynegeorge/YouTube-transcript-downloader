@@ -15,6 +15,7 @@ LLMs are trained on old data and will only find data that it believes is relevan
 - **On-demand watcher** — update a single watched channel, or all of them, with one click; nothing runs automatically
 - **Automatic enrolment** — download a channel once and it joins the watch list on its own
 - **Never competes with itself** — one job at a time; manual downloads are blocked while the watcher is updating
+- **Members-only videos** — upload a signed-in `cookies.txt` and videos your account can watch are downloaded too
 - **Rate-limit friendly** — configurable delay between requests (default 61 seconds) with a live countdown
 
 ## Installation
@@ -85,6 +86,24 @@ See [WATCHER.md](WATCHER.md) for configuration details.
 
 YouTube rate-limits aggressively, so the service runs a single job at a time. Starting a download while a watcher update is running is refused with a clear message — wait for it, or stop it from the Watcher tab.
 
+## Members-only videos
+
+Videos your YouTube account can watch but the public can't (channel memberships, and age-restricted videos) need your signed-in session. Give it one in **Settings → Members-only videos**:
+
+1. Open a private/incognito window and sign in to YouTube.
+2. Export the cookies in Netscape `cookies.txt` format with an extension such as *Get cookies.txt LOCALLY*.
+3. Close the private window, so YouTube doesn't rotate the cookies you just exported.
+4. Upload the file in Settings, then delete the exported copy.
+
+How the cookies are handled:
+
+- **Only youtube.com cookies are kept.** Anything else in the export (Google, other sites) is dropped on upload.
+- **Stored in `state/cookies.txt`**, which is git-ignored, as is any `*cookies*.txt`. They never go into `channels.yaml`, and the API only ever reports whether they exist, never their contents.
+- **Used only when needed.** Every video is tried anonymously first; the cookies are used only if YouTube says it's members-only or age-restricted. "Confirm you're not a bot" is throttling, not a sign-in problem, so it's never answered with your account.
+- **They expire.** If members-only videos start failing with "still refused when signed in", export and upload them again.
+
+Automated use of a signed-in account is something YouTube can act on, so keep the request delay generous. Listing a channel's videos stays anonymous.
+
 ## Command line
 
 The CLI still works for one-off jobs, independently of the service.
@@ -101,6 +120,7 @@ yt-transcript-dl <url> [options]
 | `--start` | Start from the Nth video in the list (1-indexed) |
 | `--sleep` | Delay in seconds between requests (default: 61) |
 | `--skip-existing` | Skip videos that already have a transcript file |
+| `--cookies` | Signed-in `cookies.txt`, used only for members-only videos |
 | `--log-file` | Write log output to a file as well as the console |
 | `--verbose`, `-v` | Enable debug logging |
 

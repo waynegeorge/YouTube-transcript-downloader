@@ -49,6 +49,9 @@ class WatcherConfig:
     sleep_between_downloads: float = 61
     language: str = "en"
     output_dir: Path = field(default_factory=lambda: Path("output"))
+    # Signed-in cookies for members-only videos. Like output_dir this is never
+    # written to channels.yaml; the file itself lives in the state directory.
+    cookie_file: Path | None = None
 
     # How many recent videos to inspect per channel each cycle.
     check_limit: int = 15

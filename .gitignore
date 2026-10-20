@@ -17,3 +17,5 @@ logs/
 *.lnk
 channels.yaml
 state/
+# Browser-exported sign-in cookies are a live Google login — never commit them.
+*cookies*.txt

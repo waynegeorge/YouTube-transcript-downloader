@@ -195,6 +195,16 @@ function renderSettings(settings) {
   $("s-output").textContent = settings.outputDir;
   $("s-config").textContent = settings.configPath;
   $("config-path").textContent = settings.configPath;
+  renderCookies(settings.cookies);
+}
+
+function renderCookies(cookies) {
+  const present = Boolean(cookies && cookies.present);
+  $("c-status").textContent = present
+    ? `Uploaded — last updated ${new Date(cookies.updated).toLocaleString()}`
+    : "None — members-only videos are skipped";
+  $("c-upload").textContent = present ? "Replace cookies.txt" : "Upload cookies.txt";
+  $("c-remove").hidden = !present;
 }
 
 function renderHistory(history) {
@@ -368,6 +378,40 @@ $("reload-config").addEventListener("click", async () => {
     showNotice($("settings-notice"), "Reloaded from channels.yaml.", "ok");
   } catch (error) {
     showNotice($("settings-notice"), error.message);
+  }
+});
+
+$("c-upload").addEventListener("click", () => {
+  $("c-file").value = "";
+  $("c-file").click();
+});
+
+$("c-file").addEventListener("change", async () => {
+  const file = $("c-file").files[0];
+  if (!file) return;
+  showNotice($("cookies-notice"), "");
+  try {
+    const result = await api("/api/cookies", { text: await file.text() });
+    renderCookies(result.cookies);
+    showNotice(
+      $("cookies-notice"),
+      `Saved ${result.cookies.kept} youtube.com cookie(s). You can delete the exported file now.`,
+      "ok",
+    );
+  } catch (error) {
+    showNotice($("cookies-notice"), error.message);
+  }
+});
+
+$("c-remove").addEventListener("click", async () => {
+  if (!confirm("Remove the stored YouTube cookies? Members-only videos will be skipped.")) return;
+  showNotice($("cookies-notice"), "");
+  try {
+    const result = await api("/api/cookies/delete", {});
+    renderCookies(result.cookies);
+    showNotice($("cookies-notice"), "Cookies removed.", "ok");
+  } catch (error) {
+    showNotice($("cookies-notice"), error.message);
   }
 });
 

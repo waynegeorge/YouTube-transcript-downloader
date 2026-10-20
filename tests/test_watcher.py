@@ -92,3 +92,50 @@ def test_summarise_omits_blank_summary_names():
     config = WatcherConfig(channels=[ChannelConfig("@a", "A", "")])
     message = summarise_results(config, {"@a": ["v1"]})
     assert "Summaries needing update" not in message
+
+
+# ── per-video failures don't end the sweep ────────────────────
+
+class _Ctx:
+    def __init__(self):
+        self.lines = []
+
+    def log(self, text, level="info"):
+        self.lines.append((level, text))
+
+    def status(self, message):
+        pass
+
+    def check_stop(self):
+        pass
+
+    def sleep(self, seconds):
+        pass
+
+
+def test_transcript_network_failure_skips_only_that_video(monkeypatch, tmp_path):
+    from datetime import date
+
+    from yt_transcript_dl import watcher
+    from yt_transcript_dl.metadata import VideoMetadata
+    from yt_transcript_dl.transcript import TranscriptFetchFailed
+
+    monkeypatch.setattr(watcher, "_recent_video_ids", lambda handle, limit: ["bad", "good"])
+    monkeypatch.setattr(watcher, "fetch_metadata", lambda vid, cookie_file=None: VideoMetadata(
+        vid, f"Title {vid}", "Chan", date(2026, 1, 1), 60, "",
+    ))
+
+    def fake_transcript(vid, language="en", cookie_file=None):
+        if vid == "bad":
+            raise TranscriptFetchFailed("read timed out")
+        return "words"
+
+    monkeypatch.setattr(watcher, "fetch_transcript", fake_transcript)
+
+    ctx = _Ctx()
+    downloaded = watcher.check_channel(ctx, ChannelConfig("@chan", "Chan"), tmp_path)
+
+    assert downloaded == ["good"]
+    # Nothing is written for the failed video, so the next update retries it.
+    assert existing_video_ids(tmp_path / "Chan") == {"good"}
+    assert any(level == "warn" and "will retry" in text for level, text in ctx.lines)

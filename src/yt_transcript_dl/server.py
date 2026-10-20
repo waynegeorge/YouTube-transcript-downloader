@@ -125,6 +125,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "/api/channels/update": self._update_channel_now,
                 "/api/channels/delete": self._delete_channel,
                 "/api/config/reload": self._reload_config,
+                "/api/cookies": self._save_cookies,
+                "/api/cookies/delete": self._delete_cookies,
             }.get(path)
 
             if handler is None:
@@ -218,6 +220,15 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _reload_config(self, payload: dict) -> None:
         self.app.reload_config()
         self._json({"state": self.app.snapshot(), "channels": self.app.list_channels()})
+
+    def _save_cookies(self, payload: dict) -> None:
+        text = payload.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return self._error("Choose a cookies.txt file to upload.")
+        self._json({"cookies": self.app.save_cookies(text)})
+
+    def _delete_cookies(self, payload: dict) -> None:
+        self._json({"cookies": self.app.remove_cookies()})
 
     # ── static files ──────────────────────────────────────────
 

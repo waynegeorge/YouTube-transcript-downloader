@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .file_writer import transcript_exists, video_id_exists, write_transcript
 from .formatter import format_markdown
-from .metadata import fetch_metadata
+from .metadata import SignInRequired, fetch_metadata
 from .transcript import RateLimited, TranscriptUnavailable, VideoSkipped, fetch_transcript
 from .sound import play_notification
 from .url_parser import InputType, parse_input
@@ -61,6 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-existing",
         action="store_true",
         help="Skip videos that already have a transcript file",
+    )
+    parser.add_argument(
+        "--cookies", type=Path, default=None,
+        help="Signed-in cookies.txt, used only for members-only videos "
+             "(the web service uses state/cookies.txt)",
     )
     parser.add_argument(
         "--verbose", "-v",
@@ -146,7 +151,13 @@ def main(argv: list[str] | None = None) -> None:
 
         # Fetch metadata — only for videos we actually need to download
         try:
-            meta = fetch_metadata(video_id)
+            meta = fetch_metadata(video_id, cookie_file=args.cookies)
+        except SignInRequired as exc:
+            logger.warning("[%d/%d] Skipping %s: %s", idx, total, video_id, exc)
+            skipped += 1
+            if args.sleep > 0 and idx < total:
+                time.sleep(args.sleep)
+            continue
         except Exception:
             logger.error("[%d/%d] Failed to fetch metadata for %s — skipping", idx, total, video_id)
             failed += 1
@@ -157,7 +168,10 @@ def main(argv: list[str] | None = None) -> None:
         # Fetch transcript
         transcript_text: str | None = None
         try:
-            transcript_text = fetch_transcript(video_id, language=args.language)
+            transcript_text = fetch_transcript(
+                video_id, language=args.language,
+                cookie_file=args.cookies if meta.signed_in else None,
+            )
         except TranscriptUnavailable:
             pass  # will write placeholder
         except VideoSkipped:

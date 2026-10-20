@@ -5,14 +5,26 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import yt_dlp
+
+from .cookies import ydl_cookie_opts
 
 logger = logging.getLogger(__name__)
 
 # Without this yt-dlp inherits Python's global default of "no timeout", so a
 # stalled connection parks the worker thread indefinitely.
 SOCKET_TIMEOUT = 30
+
+# Phrases in YouTube's refusal that a signed-in request can get past. "Sign in to
+# confirm you're not a bot" is deliberately absent: that is IP throttling, and
+# answering it with an account is how accounts get flagged.
+_SIGN_IN_REASONS = ("member", "confirm your age")
+
+
+class SignInRequired(Exception):
+    """The video is members-only (or age-restricted) and we couldn't get in."""
 
 
 @dataclass
@@ -23,6 +35,15 @@ class VideoMetadata:
     upload_date: date | None
     duration_seconds: int
     description: str
+    # True when the video was only reachable signed in, so its transcript must
+    # be fetched the same way.
+    signed_in: bool = False
+
+
+def needs_sign_in(error: Exception) -> bool:
+    """True if *error* is YouTube refusing an anonymous request for this video."""
+    message = str(error).lower()
+    return any(reason in message for reason in _SIGN_IN_REASONS)
 
 
 def _format_duration(seconds: int) -> str:
@@ -34,11 +55,7 @@ def _format_duration(seconds: int) -> str:
     return f"{minutes}:{secs:02d}"
 
 
-def fetch_metadata(video_id: str) -> VideoMetadata:
-    """Retrieve metadata for a single video using yt-dlp.
-
-    Raises on failure so the caller can skip the video.
-    """
+def _extract_info(video_id: str, cookie_file: Path | None) -> dict:
     url = f"https://www.youtube.com/watch?v={video_id}"
     opts = {
         "quiet": True,
@@ -46,10 +63,43 @@ def fetch_metadata(video_id: str) -> VideoMetadata:
         "skip_download": True,
         "extract_flat": False,
         "socket_timeout": SOCKET_TIMEOUT,
+        **ydl_cookie_opts(cookie_file),
     }
-
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+        return ydl.extract_info(url, download=False)
+
+
+def fetch_metadata(video_id: str, cookie_file: Path | None = None) -> VideoMetadata:
+    """Retrieve metadata for a single video using yt-dlp.
+
+    The first attempt is always anonymous. Only if YouTube says the video is
+    members-only or age-restricted is it retried signed in with *cookie_file*.
+
+    Raises SignInRequired if the video needs a sign-in that isn't available or
+    didn't work, and re-raises anything else so the caller can skip the video.
+    """
+    signed_in = False
+    try:
+        info = _extract_info(video_id, None)
+    except yt_dlp.utils.DownloadError as exc:
+        if not needs_sign_in(exc):
+            raise
+        if not ydl_cookie_opts(cookie_file):
+            raise SignInRequired(
+                "members-only or age-restricted — upload a cookies.txt in Settings "
+                "to download videos your account can watch"
+            ) from None
+        logger.info("%s needs sign-in — retrying with cookies", video_id)
+        try:
+            info = _extract_info(video_id, cookie_file)
+        except yt_dlp.utils.DownloadError as retry_exc:
+            if needs_sign_in(retry_exc):
+                raise SignInRequired(
+                    "still refused when signed in — the cookies may have expired "
+                    "(export them again), or this account isn't a member of the channel"
+                ) from None
+            raise
+        signed_in = True
 
     upload_date = None
     raw_date = info.get("upload_date")  # YYYYMMDD string
@@ -63,4 +113,5 @@ def fetch_metadata(video_id: str) -> VideoMetadata:
         upload_date=upload_date,
         duration_seconds=int(info.get("duration", 0)),
         description=info.get("description", ""),
+        signed_in=signed_in,
     )

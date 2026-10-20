@@ -31,6 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory (default: ./output)",
     )
     parser.add_argument(
+        "--cookies", type=Path, default=None,
+        help="Signed-in cookies.txt, used only for members-only videos "
+             "(the web service uses state/cookies.txt)",
+    )
+    parser.add_argument(
         "--log-file", type=Path, default=None,
         help="Write logs to a file as well as the console",
     )
@@ -63,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     config = load_config(args.config, output_dir=args.output)
+    config.cookie_file = args.cookies
     if not config.enabled_channels():
         logging.warning("No enabled channels in %s — nothing to do.", args.config)
         return 0

@@ -200,6 +200,27 @@
           <div><dt>Config file</dt><dd id="s-config">—</dd></div>
         </dl>
       </div>
+
+      <div class="card">
+        <h2>Members-only videos</h2>
+        <p class="hint">
+          To download videos your YouTube account can watch but others can't, upload a
+          <code>cookies.txt</code> exported from a browser where you're signed in. Sign in from a
+          private window, export the cookies with an extension such as
+          <em>Get cookies.txt LOCALLY</em>, then close that window so YouTube doesn't replace them.
+          Only youtube.com cookies are kept. They're stored on this computer, never committed, and
+          used only for videos that refuse an anonymous request.
+        </p>
+        <dl class="stats">
+          <div><dt>Sign-in cookies</dt><dd id="c-status">—</dd></div>
+        </dl>
+        <div class="actions">
+          <input id="c-file" type="file" accept=".txt,text/plain" hidden>
+          <button type="button" id="c-upload" class="btn btn-primary">Upload cookies.txt</button>
+          <button type="button" id="c-remove" class="btn btn-danger">Remove</button>
+        </div>
+        <p id="cookies-notice" class="notice" hidden></p>
+      </div>
     </section>
   </main>
 
