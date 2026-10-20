@@ -21,7 +21,7 @@ from youtube_transcript_api._errors import (
 )
 
 from .cookies import ydl_cookie_opts
-from .metadata import SOCKET_TIMEOUT, needs_sign_in
+from .metadata import SOCKET_TIMEOUT, YDL_LOGGER, needs_sign_in
 
 logger = logging.getLogger(__name__)
 
@@ -137,11 +137,13 @@ def _fetch_with_yt_dlp(video_id: str, language: str, cookie_file: Path | None) -
         "no_warnings": True,
         "skip_download": True,
         "socket_timeout": SOCKET_TIMEOUT,
+        "logger": YDL_LOGGER,
         **ydl_cookie_opts(cookie_file),
     }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+            # process=False for the same reason as in metadata._extract_info.
+            info = ydl.extract_info(url, download=False, process=False)
             track = _pick_track(info, language)
             if track is None:
                 logger.warning("No transcript available for %s", video_id)

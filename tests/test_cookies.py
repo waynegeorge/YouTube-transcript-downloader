@@ -327,3 +327,25 @@ def test_gitignore_covers_the_cookie_file():
             ["git", "check-ignore", "-q", candidate], cwd=repo, capture_output=True,
         )
         assert result.returncode == 0, f"{candidate} is not git-ignored"
+
+
+@pytest.mark.parametrize("call", [
+    lambda: metadata._extract_info("abc", None),
+    lambda: transcript._fetch_with_yt_dlp("abc", "en", None),
+])
+def test_yt_dlp_skips_format_selection(monkeypatch, call):
+    # Signed-in clients often have no usable video formats without a JS
+    # runtime, and format selection then fails the whole request with
+    # "Requested format is not available" — though we never download video.
+    seen = {}
+
+    def fake_extract_info(self, url, download=True, process=True, **kwargs):
+        seen.update(download=download, process=process, logger=self.params.get("logger"))
+        return {"title": "t", "subtitles": {}, "automatic_captions": {}}
+
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", fake_extract_info)
+    try:
+        call()
+    except transcript.TranscriptUnavailable:
+        pass  # the fake info has no captions
+    assert seen == {"download": False, "process": False, "logger": metadata.YDL_LOGGER}

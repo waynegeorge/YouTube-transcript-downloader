@@ -23,6 +23,22 @@ SOCKET_TIMEOUT = 30
 _SIGN_IN_REASONS = ("member", "confirm your age")
 
 
+class _YdlLogger:
+    """Send yt-dlp's console output to debug logging.
+
+    "quiet" doesn't silence errors, and the anonymous attempt at every
+    members-only video is expected to fail; the caller logs what matters.
+    """
+
+    def debug(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    info = warning = error = debug
+
+
+YDL_LOGGER = _YdlLogger()
+
+
 class SignInRequired(Exception):
     """The video is members-only (or age-restricted) and we couldn't get in."""
 
@@ -56,6 +72,13 @@ def _format_duration(seconds: int) -> str:
 
 
 def _extract_info(video_id: str, cookie_file: Path | None) -> dict:
+    """Run the YouTube extractor only, skipping yt-dlp's format selection.
+
+    Nothing here downloads video, and choosing a format can fail outright when
+    signed in ("Requested format is not available"): those clients' streams need
+    a JavaScript runtime to unlock. Title, dates and captions don't, and
+    YouTube's own refusals (members-only, age) are still raised by the extractor.
+    """
     url = f"https://www.youtube.com/watch?v={video_id}"
     opts = {
         "quiet": True,
@@ -63,10 +86,11 @@ def _extract_info(video_id: str, cookie_file: Path | None) -> dict:
         "skip_download": True,
         "extract_flat": False,
         "socket_timeout": SOCKET_TIMEOUT,
+        "logger": YDL_LOGGER,
         **ydl_cookie_opts(cookie_file),
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
-        return ydl.extract_info(url, download=False)
+        return ydl.extract_info(url, download=False, process=False)
 
 
 def fetch_metadata(video_id: str, cookie_file: Path | None = None) -> VideoMetadata:
